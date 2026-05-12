@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>God Eater Resurrection — Tradutor</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #23263a;
+    --border: #2e3150;
+    --accent: #6c63ff;
+    --accent2: #ff6584;
+    --text: #e2e4f0;
+    --text-dim: #7b7f9e;
+    --green: #4ade80;
+    --yellow: #facc15;
+    --red: #f87171;
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+  /* ── Header ── */
+  header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 0 20px; display: flex; align-items: center; gap: 16px; height: 56px; flex-shrink: 0; }
+  header h1 { font-size: 1rem; font-weight: 600; color: var(--accent); white-space: nowrap; }
+  .stats-bar { display: flex; gap: 20px; margin-left: auto; align-items: center; flex-wrap: wrap; }
+  .stat { font-size: 0.78rem; color: var(--text-dim); }
+  .stat strong { color: var(--text); }
+  .progress-ring { width: 36px; height: 36px; }
+  .progress-ring circle { fill: none; stroke-width: 3; }
+  .progress-ring .bg { stroke: var(--border); }
+  .progress-ring .fg { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 0.5s; transform: rotate(-90deg); transform-origin: 50% 50%; }
+
+  /* ── Layout ── */
+  .layout { display: flex; flex: 1; overflow: hidden; }
+
+  /* ── Sidebar (file list) ── */
+  .sidebar { width: 320px; min-width: 220px; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--surface); flex-shrink: 0; }
+  .sidebar-toolbar { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; border-bottom: 1px solid var(--border); }
+  .sidebar-toolbar input[type=text] { background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 6px 10px; border-radius: var(--radius); font-size: 0.82rem; width: 100%; }
+  .sidebar-toolbar input[type=text]:focus { outline: none; border-color: var(--accent); }
+  .row-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  .btn { background: var(--surface2); border: 1px solid var(--border); color: var(--text); padding: 5px 10px; border-radius: var(--radius); cursor: pointer; font-size: 0.78rem; transition: background 0.15s; white-space: nowrap; }
+  .btn:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn-danger { border-color: var(--red); color: var(--red); }
+  .btn-danger:hover { background: var(--red); color: #fff; }
+  .btn-success { border-color: var(--green); color: var(--green); }
+  .btn-success:hover { background: var(--green); color: #111; }
+
+  .file-list { flex: 1; overflow-y: auto; }
+  .file-item { padding: 9px 12px; cursor: pointer; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; transition: background 0.1s; }
+  .file-item:hover { background: var(--surface2); }
+  .file-item.active { background: var(--surface2); border-left: 3px solid var(--accent); }
+  .file-name { font-size: 0.78rem; color: var(--text); font-family: monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-meta { font-size: 0.7rem; color: var(--text-dim); display: flex; gap: 8px; align-items: center; }
+  .pill { padding: 1px 6px; border-radius: 99px; font-size: 0.65rem; font-weight: 600; }
+  .pill-done { background: #14532d; color: var(--green); }
+  .pill-partial { background: #713f12; color: var(--yellow); }
+  .pill-empty { background: #1f2937; color: var(--text-dim); }
+  .mini-bar { height: 3px; background: var(--border); border-radius: 2px; overflow: hidden; flex: 1; }
+  .mini-bar-fill { height: 100%; background: var(--green); border-radius: 2px; transition: width 0.3s; }
+
+  .pagination { padding: 8px 12px; border-top: 1px solid var(--border); display: flex; gap: 6px; align-items: center; justify-content: center; font-size: 0.78rem; color: var(--text-dim); }
+  .pagination .btn { padding: 3px 8px; }
+
+  /* ── Main editor ── */
+  .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .editor-header { padding: 10px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+  .editor-header h2 { font-size: 0.85rem; color: var(--text-dim); font-weight: 400; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .string-list { flex: 1; overflow-y: auto; }
+
+  .string-row { border-bottom: 1px solid var(--border); display: grid; grid-template-columns: 36px 1fr 1fr; }
+  .string-row:hover { background: rgba(108,99,255,0.04); }
+  .string-row.translated { background: rgba(74,222,128,0.03); }
+  .str-idx { color: var(--text-dim); font-size: 0.72rem; font-family: monospace; padding: 10px 8px; text-align: right; border-right: 1px solid var(--border); display: flex; align-items: flex-start; padding-top: 12px; }
+  .str-original, .str-translated { padding: 8px 12px; }
+  .str-original { border-right: 1px solid var(--border); }
+  .str-original p { font-size: 0.82rem; color: var(--text-dim); line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+  .str-original .tag { color: var(--accent2); }
+  .str-translated textarea { width: 100%; background: transparent; border: none; color: var(--text); font-size: 0.82rem; line-height: 1.5; resize: none; font-family: inherit; min-height: 44px; }
+  .str-translated textarea:focus { outline: none; background: rgba(108,99,255,0.06); border-radius: 4px; }
+  .str-translated textarea::placeholder { color: var(--text-dim); font-style: italic; }
+  .empty-row .str-original p { color: #333; font-style: italic; }
+
+  .no-file { flex: 1; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 16px; color: var(--text-dim); }
+  .no-file h2 { font-size: 1.1rem; color: var(--text); }
+
+  /* ── Modal ── */
+  .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.7); display: flex; align-items: center; justify-content: center; z-index: 100; }
+  .modal-overlay.hidden { display: none; }
+  .modal { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px; width: 480px; max-width: 95vw; display: flex; flex-direction: column; gap: 16px; }
+  .modal h3 { font-size: 1rem; }
+  .modal input[type=text] { background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 8px 12px; border-radius: var(--radius); font-size: 0.85rem; width: 100%; }
+  .modal input[type=text]:focus { outline: none; border-color: var(--accent); }
+  .modal .row { display: flex; gap: 8px; justify-content: flex-end; }
+  .progress-section { display: flex; flex-direction: column; gap: 6px; }
+  .progress-bar-wrap { background: var(--border); border-radius: 4px; height: 8px; overflow: hidden; }
+  .progress-bar-fill { height: 100%; background: var(--accent); border-radius: 4px; transition: width 0.3s; }
+  .progress-text { font-size: 0.78rem; color: var(--text-dim); }
+  .error-list { font-size: 0.75rem; color: var(--red); max-height: 80px; overflow-y: auto; }
+
+  /* ── Keyboard hint ── */
+  kbd { background: var(--surface2); border: 1px solid var(--border); border-radius: 3px; padding: 1px 5px; font-size: 0.7rem; color: var(--text-dim); }
+
+  /* ── Scrollbar ── */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>⚔ God Eater Resurrection — Tradutor PT-BR</h1>
+  <div class="stats-bar" id="statsBar">
+    <div class="stat">Arquivos: <strong id="s-files">—</strong></div>
+    <div class="stat">Strings: <strong id="s-strings">—</strong></div>
+    <div class="stat">Traduzidas: <strong id="s-translated">—</strong></div>
+    <svg class="progress-ring" viewBox="0 0 36 36">
+      <circle class="bg" cx="18" cy="18" r="15.9"/>
+      <circle class="fg" id="progressRing" cx="18" cy="18" r="15.9" stroke-dasharray="100 100" stroke-dashoffset="100"/>
+    </svg>
+  </div>
+  <button class="btn" onclick="openImportModal()">📂 Importar pasta</button>
+  <button class="btn btn-success" onclick="openExportModal()">💾 Exportar</button>
+</header>
+
+<div class="layout">
+  <!-- Sidebar -->
+  <div class="sidebar">
+    <div class="sidebar-toolbar">
+      <input type="text" id="searchInput" placeholder="Buscar arquivo..." oninput="debounceSearch()">
+      <div class="row-btns">
+        <button class="btn" id="btnAll" onclick="setFilter('all')" title="Todos os arquivos">Todos</button>
+        <button class="btn" id="btnUntranslated" onclick="setFilter('untranslated')" title="Apenas sem tradução">Pendentes</button>
+      </div>
+    </div>
+    <div class="file-list" id="fileList"></div>
+    <div class="pagination" id="pagination"></div>
+  </div>
+
+  <!-- Editor -->
+  <div class="main" id="mainArea">
+    <div class="no-file" id="noFile">
+      <h2>Selecione um arquivo</h2>
+      <p>Importe uma pasta de arquivos .tr2 e clique em um arquivo para traduzir.</p>
+      <p style="font-size:0.8rem; margin-top:8px"><kbd>Tab</kbd> avança para a próxima string &nbsp; <kbd>Shift+Tab</kbd> volta</p>
+    </div>
+    <div style="display:none; flex-direction:column; height:100%; overflow:hidden;" id="editorArea">
+      <div class="editor-header">
+        <h2 id="editorTitle">—</h2>
+        <button class="btn" onclick="exportCurrentFile()" title="Baixar .tr2 traduzido">⬇ Exportar este arquivo</button>
+      </div>
+      <div class="string-list" id="stringList"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Import Modal -->
+<div class="modal-overlay hidden" id="importModal">
+  <div class="modal">
+    <h3>📂 Importar arquivos .tr2</h3>
+    <p style="font-size:0.82rem; color:var(--text-dim)">Informe o caminho completo da pasta que contém os arquivos .tr2. Traduções existentes no banco serão preservadas.</p>
+    <input type="text" id="importFolder" placeholder="/home/usuario/Jogo/arquivos-tr2">
+    <div id="importProgress" class="progress-section" style="display:none">
+      <div class="progress-bar-wrap"><div class="progress-bar-fill" id="importBar" style="width:0%"></div></div>
+      <div class="progress-text" id="importText">0 / 0</div>
+      <div class="error-list" id="importErrors"></div>
+    </div>
+    <div class="row">
+      <button class="btn" onclick="closeImportModal()">Cancelar</button>
+      <button class="btn btn-success" id="btnStartImport" onclick="startImport()">Importar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Export Modal -->
+<div class="modal-overlay hidden" id="exportModal">
+  <div class="modal">
+    <h3>💾 Exportar arquivos traduzidos</h3>
+    <p style="font-size:0.82rem; color:var(--text-dim)">Exporta todos os arquivos com pelo menos uma string traduzida para a pasta de saída.</p>
+    <input type="text" id="exportFolder" placeholder="/home/usuario/Jogo/traduzidos">
+    <div id="exportProgress" class="progress-section" style="display:none">
+      <div class="progress-bar-wrap"><div class="progress-bar-fill" id="exportBar" style="width:0%"></div></div>
+      <div class="progress-text" id="exportText">0 / 0</div>
+      <div class="error-list" id="exportErrors"></div>
+    </div>
+    <div class="row">
+      <button class="btn" onclick="closeExportModal()">Fechar</button>
+      <button class="btn btn-success" id="btnStartExport" onclick="startBatchExport()">Exportar tudo</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── State ────────────────────────────────────────────────────────────────────
+let currentPage = 1;
+const PER_PAGE = 150;
+let filterMode = 'all';
+let searchTerm = '';
+let searchTimer = null;
+let currentFileId = null;
+let currentFileInfo = null;
+let importPollTimer = null;
+let exportPollTimer = null;
+let saveTimers = {};
+
+// ── Bootstrap ─────────────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', () => {
+  loadStats();
+  loadFiles();
+  setInterval(loadStats, 10000);
+});
+
+// ── Stats ─────────────────────────────────────────────────────────────────────
+async function loadStats() {
+  const r = await fetch('/api/stats').then(r => r.json());
+  document.getElementById('s-files').textContent = r.total_files.toLocaleString();
+  document.getElementById('s-strings').textContent = r.total_strings.toLocaleString();
+  document.getElementById('s-translated').textContent = r.translated_strings.toLocaleString();
+  const pct = r.total_strings > 0 ? (r.translated_strings / r.total_strings) : 0;
+  const circ = document.getElementById('progressRing');
+  const circumference = 2 * Math.PI * 15.9;
+  circ.style.strokeDasharray = `${circumference} ${circumference}`;
+  circ.style.strokeDashoffset = circumference * (1 - pct);
+  circ.style.stroke = pct > 0.8 ? 'var(--green)' : pct > 0.3 ? 'var(--yellow)' : 'var(--accent)';
+}
+
+// ── File list ─────────────────────────────────────────────────────────────────
+function debounceSearch() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    searchTerm = document.getElementById('searchInput').value;
+    currentPage = 1;
+    loadFiles();
+  }, 300);
+}
+
+function setFilter(mode) {
+  filterMode = mode;
+  currentPage = 1;
+  document.getElementById('btnAll').classList.toggle('active', mode === 'all');
+  document.getElementById('btnUntranslated').classList.toggle('active', mode === 'untranslated');
+  loadFiles();
+}
+
+async function loadFiles() {
+  const params = new URLSearchParams({
+    page: currentPage,
+    per_page: PER_PAGE,
+    search: searchTerm,
+    only_untranslated: filterMode === 'untranslated',
+  });
+  const data = await fetch('/api/files?' + params).then(r => r.json());
+  renderFileList(data.files, data.total);
+}
+
+function renderFileList(files, total) {
+  const container = document.getElementById('fileList');
+  if (files.length === 0) {
+    container.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-dim);font-size:0.82rem">Nenhum arquivo encontrado</div>';
+  } else {
+    container.innerHTML = files.map(f => {
+      const nonEmpty = f.string_count - 0; // approximate
+      const pct = nonEmpty > 0 ? f.translated_count / nonEmpty : 0;
+      const pill = pct >= 1 && nonEmpty > 0
+        ? '<span class="pill pill-done">✓ completo</span>'
+        : f.translated_count > 0
+          ? `<span class="pill pill-partial">${f.translated_count}/${f.string_count}</span>`
+          : '<span class="pill pill-empty">0%</span>';
+      const isActive = f.id === currentFileId ? ' active' : '';
+      return `<div class="file-item${isActive}" onclick="openFile(${f.id})" data-id="${f.id}">
+        <div class="file-name" title="${f.filename}">${f.filename}</div>
+        <div class="file-meta">
+          ${pill}
+          <div class="mini-bar"><div class="mini-bar-fill" style="width:${Math.min(pct*100,100).toFixed(1)}%"></div></div>
+          <span>${f.name_field || '—'}</span>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  // Pagination
+  const totalPages = Math.ceil(total / PER_PAGE);
+  const pag = document.getElementById('pagination');
+  if (totalPages <= 1) {
+    pag.innerHTML = `<span>${total.toLocaleString()} arquivo(s)</span>`;
+  } else {
+    pag.innerHTML = `
+      <button class="btn" onclick="goPage(${currentPage-1})" ${currentPage<=1?'disabled':''}>‹</button>
+      <span>${currentPage} / ${totalPages} (${total.toLocaleString()})</span>
+      <button class="btn" onclick="goPage(${currentPage+1})" ${currentPage>=totalPages?'disabled':''}>›</button>`;
+  }
+}
+
+function goPage(p) {
+  currentPage = p;
+  loadFiles();
+}
+
+// ── Editor ────────────────────────────────────────────────────────────────────
+async function openFile(fileId) {
+  currentFileId = fileId;
+
+  // Update active highlight
+  document.querySelectorAll('.file-item').forEach(el => {
+    el.classList.toggle('active', parseInt(el.dataset.id) === fileId);
+  });
+
+  const data = await fetch(`/api/files/${fileId}/strings`).then(r => r.json());
+  currentFileInfo = data.file;
+
+  document.getElementById('noFile').style.display = 'none';
+  const ea = document.getElementById('editorArea');
+  ea.style.display = 'flex';
+
+  document.getElementById('editorTitle').textContent =
+    `${data.file.filename}  •  ${data.file.name_field || ''}  •  ${data.strings.length} strings`;
+
+  renderStrings(data.strings, data.file);
+}
+
+function renderStrings(strings, fileInfo) {
+  const list = document.getElementById('stringList');
+
+  list.innerHTML = strings.map((s, idx) => {
+    const originalHtml = escapeHtml(s.original || '').replace(/(&lt;br&gt;|&lt;\/?b&gt;|&lt;\/?i&gt;)/gi,
+      m => `<span class="tag">${m}</span>`);
+    const isEmpty = s.original === '';
+    return `<div class="string-row${s.translated ? ' translated' : ''}${isEmpty ? ' empty-row' : ''}" id="row-${s.string_index}">
+      <div class="str-idx">${s.string_index}</div>
+      <div class="str-original"><p>${isEmpty ? '<em>(string vazia)</em>' : originalHtml}</p></div>
+      <div class="str-translated">
+        <textarea
+          id="ta-${s.string_index}"
+          rows="2"
+          placeholder="${isEmpty ? '(vazia — não traduzível)' : 'Digite a tradução…'}"
+          ${isEmpty ? 'disabled' : ''}
+          onkeydown="handleKeydown(event, ${s.string_index})"
+          oninput="scheduleSave(${fileInfo.id}, ${s.string_index}, this)"
+        >${escapeHtml(s.translated)}</textarea>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function escapeHtml(str) {
+  return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function handleKeydown(e, idx) {
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const next = e.shiftKey ? idx - 1 : idx + 1;
+    const ta = document.getElementById(`ta-${next}`);
+    if (ta) { ta.focus(); ta.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+  }
+}
+
+function scheduleSave(fileId, stringIndex, textarea) {
+  const key = `${fileId}-${stringIndex}`;
+  clearTimeout(saveTimers[key]);
+  const val = textarea.value;
+  saveTimers[key] = setTimeout(async () => {
+    const r = await fetch(`/api/files/${fileId}/strings/${stringIndex}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ translated: val }),
+    }).then(r => r.json());
+
+    // Update row highlight
+    const row = document.getElementById(`row-${stringIndex}`);
+    if (row) row.classList.toggle('translated', val.trim() !== '');
+
+    // Refresh stats quietly
+    if (r.stats) updateStatsFromObj(r.stats);
+
+    // Refresh file list item
+    loadFiles();
+  }, 600);
+}
+
+function updateStatsFromObj(r) {
+  document.getElementById('s-files').textContent = r.total_files.toLocaleString();
+  document.getElementById('s-strings').textContent = r.total_strings.toLocaleString();
+  document.getElementById('s-translated').textContent = r.translated_strings.toLocaleString();
+  const pct = r.total_strings > 0 ? r.translated_strings / r.total_strings : 0;
+  const circ = document.getElementById('progressRing');
+  const circumference = 2 * Math.PI * 15.9;
+  circ.style.strokeDasharray = `${circumference} ${circumference}`;
+  circ.style.strokeDashoffset = circumference * (1 - pct);
+}
+
+// ── Export current file ───────────────────────────────────────────────────────
+async function exportCurrentFile() {
+  if (!currentFileId) return;
+  const a = document.createElement('a');
+  a.href = `/api/files/${currentFileId}/export`;
+  a.click();
+}
+
+// ── Import Modal ──────────────────────────────────────────────────────────────
+function openImportModal() {
+  document.getElementById('importModal').classList.remove('hidden');
+  document.getElementById('importProgress').style.display = 'none';
+  document.getElementById('btnStartImport').disabled = false;
+  document.getElementById('importErrors').textContent = '';
+}
+function closeImportModal() {
+  if (importPollTimer) clearInterval(importPollTimer);
+  document.getElementById('importModal').classList.add('hidden');
+  loadFiles();
+  loadStats();
+}
+
+async function startImport() {
+  const folder = document.getElementById('importFolder').value.trim();
+  if (!folder) return;
+
+  document.getElementById('btnStartImport').disabled = true;
+  document.getElementById('importProgress').style.display = 'flex';
+
+  const r = await fetch('/api/import', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ folder }),
+  }).then(r => r.json());
+
+  if (r.error) { alert(r.error); document.getElementById('btnStartImport').disabled = false; return; }
+
+  importPollTimer = setInterval(pollImport, 500);
+}
+
+async function pollImport() {
+  const s = await fetch('/api/import/status').then(r => r.json());
+  const pct = s.total > 0 ? (s.done / s.total * 100).toFixed(1) : 0;
+  document.getElementById('importBar').style.width = pct + '%';
+  document.getElementById('importText').textContent =
+    `${s.done.toLocaleString()} / ${s.total.toLocaleString()} arquivos`;
+  if (s.errors.length) {
+    document.getElementById('importErrors').textContent = s.errors.slice(-5).join('\n');
+  }
+  if (!s.running) {
+    clearInterval(importPollTimer);
+    document.getElementById('importText').textContent =
+      `Concluído: ${s.done.toLocaleString()} arquivos${s.errors.length ? ` (${s.errors.length} erros)` : ''}`;
+    loadFiles();
+    loadStats();
+  }
+}
+
+// ── Export Modal ──────────────────────────────────────────────────────────────
+function openExportModal() {
+  document.getElementById('exportModal').classList.remove('hidden');
+  document.getElementById('exportProgress').style.display = 'none';
+  document.getElementById('btnStartExport').disabled = false;
+  document.getElementById('exportErrors').textContent = '';
+}
+function closeExportModal() {
+  if (exportPollTimer) clearInterval(exportPollTimer);
+  document.getElementById('exportModal').classList.add('hidden');
+}
+
+async function startBatchExport() {
+  const folder = document.getElementById('exportFolder').value.trim();
+  if (!folder) return;
+
+  document.getElementById('btnStartExport').disabled = true;
+  document.getElementById('exportProgress').style.display = 'flex';
+
+  const r = await fetch('/api/export/batch', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ output_folder: folder }),
+  }).then(r => r.json());
+
+  if (r.error) { alert(r.error); document.getElementById('btnStartExport').disabled = false; return; }
+
+  exportPollTimer = setInterval(pollExport, 500);
+}
+
+async function pollExport() {
+  const s = await fetch('/api/export/status').then(r => r.json());
+  const pct = s.total > 0 ? (s.done / s.total * 100).toFixed(1) : 0;
+  document.getElementById('exportBar').style.width = pct + '%';
+  document.getElementById('exportText').textContent =
+    `${s.done.toLocaleString()} / ${s.total.toLocaleString()} arquivos`;
+  if (s.errors.length) {
+    document.getElementById('exportErrors').textContent = s.errors.slice(-5).join('\n');
+  }
+  if (!s.running) {
+    clearInterval(exportPollTimer);
+    document.getElementById('exportText').textContent =
+      `Concluído: ${s.done.toLocaleString()} arquivos${s.errors.length ? ` (${s.errors.length} erros)` : ''}`;
+  }
+}
+</script>
+</body>
+</html>
