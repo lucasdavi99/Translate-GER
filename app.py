@@ -3,6 +3,7 @@ import json
 import threading
 from flask import Flask, request, jsonify, render_template, send_file
 import tempfile
+from werkzeug.utils import secure_filename
 
 import db
 from tr2_parser import parse_tr2
@@ -127,6 +128,34 @@ def api_import():
         if _import_state['running']:
             return jsonify({'error': 'Importação já em andamento'}), 409
     t = threading.Thread(target=_do_import, args=(folder,), daemon=True)
+    t.start()
+    return jsonify({'ok': True, 'message': 'Importação iniciada'})
+
+
+@app.route('/api/import/files', methods=['POST'])
+def api_import_files():
+    if 'files' not in request.files:
+        return jsonify({'error': 'Nenhum arquivo enviado'}), 400
+
+    files = request.files.getlist('files')
+    if not files or len(files) == 0:
+        return jsonify({'error': 'Nenhum arquivo selecionado'}), 400
+
+    with _import_lock:
+        if _import_state['running']:
+            return jsonify({'error': 'Importação já em andamento'}), 409
+
+    # Create a temporary directory to store uploaded files
+    temp_folder = tempfile.mkdtemp()
+
+    # Save all uploaded files to temp folder
+    for file in files:
+        if file.filename.endswith('.tr2'):
+            secure_name = secure_filename(file.filename)
+            file.save(os.path.join(temp_folder, secure_name))
+
+    # Start import from temp folder
+    t = threading.Thread(target=_do_import, args=(temp_folder,), daemon=True)
     t.start()
     return jsonify({'ok': True, 'message': 'Importação iniciada'})
 

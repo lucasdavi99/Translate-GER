@@ -163,8 +163,21 @@
 <div class="modal-overlay hidden" id="importModal">
   <div class="modal">
     <h3>📂 Importar arquivos .tr2</h3>
-    <p style="font-size:0.82rem; color:var(--text-dim)">Informe o caminho completo da pasta que contém os arquivos .tr2. Traduções existentes no banco serão preservadas.</p>
-    <input type="text" id="importFolder" placeholder="/home/usuario/Jogo/arquivos-tr2">
+    <p style="font-size:0.82rem; color:var(--text-dim)">Selecione a pasta que contém os arquivos .tr2. Traduções existentes no banco serão preservadas.</p>
+
+    <!-- File Picker Button -->
+    <div style="display: flex; gap: 8px; align-items: center;">
+      <input type="file" id="folderInput" webkitdirectory mozdirectory multiple style="display: none;">
+      <button class="btn btn-success" style="flex: 1;" onclick="document.getElementById('folderInput').click()">Selecionar pasta...</button>
+      <span id="folderSelected" style="font-size: 0.82rem; color: var(--text-dim); flex: 1; text-align: right;">Nenhuma pasta selecionada</span>
+    </div>
+
+    <!-- Fallback text input for manual path -->
+    <details style="font-size: 0.78rem; color: var(--text-dim);">
+      <summary style="cursor: pointer;">Inserir caminho manualmente</summary>
+      <input type="text" id="importFolder" placeholder="/home/usuario/Jogo/arquivos-tr2" style="margin-top: 8px;">
+    </details>
+
     <div id="importProgress" class="progress-section" style="display:none">
       <div class="progress-bar-wrap"><div class="progress-bar-fill" id="importBar" style="width:0%"></div></div>
       <div class="progress-text" id="importText">0 / 0</div>
@@ -182,7 +195,20 @@
   <div class="modal">
     <h3>💾 Exportar arquivos traduzidos</h3>
     <p style="font-size:0.82rem; color:var(--text-dim)">Exporta todos os arquivos com pelo menos uma string traduzida para a pasta de saída.</p>
-    <input type="text" id="exportFolder" placeholder="/home/usuario/Jogo/traduzidos">
+
+    <!-- Folder Picker Button for Export -->
+    <div style="display: flex; gap: 8px; align-items: center;">
+      <input type="file" id="exportFolderInput" webkitdirectory mozdirectory style="display: none;">
+      <button class="btn btn-success" style="flex: 1;" onclick="document.getElementById('exportFolderInput').click()">Selecionar pasta de saída...</button>
+      <span id="exportFolderSelected" style="font-size: 0.82rem; color: var(--text-dim); flex: 1; text-align: right;">Nenhuma pasta selecionada</span>
+    </div>
+
+    <!-- Fallback text input for manual path -->
+    <details style="font-size: 0.78rem; color: var(--text-dim);">
+      <summary style="cursor: pointer;">Inserir caminho manualmente</summary>
+      <input type="text" id="exportFolder" placeholder="/home/usuario/Jogo/traduzidos" style="margin-top: 8px;">
+    </details>
+
     <div id="exportProgress" class="progress-section" style="display:none">
       <div class="progress-bar-wrap"><div class="progress-bar-fill" id="exportBar" style="width:0%"></div></div>
       <div class="progress-text" id="exportText">0 / 0</div>
@@ -408,6 +434,9 @@ function openImportModal() {
   document.getElementById('importProgress').style.display = 'none';
   document.getElementById('btnStartImport').disabled = false;
   document.getElementById('importErrors').textContent = '';
+  document.getElementById('folderInput').value = '';
+  document.getElementById('folderSelected').textContent = 'Nenhuma pasta selecionada';
+  document.getElementById('importFolder').value = '';
 }
 function closeImportModal() {
   if (importPollTimer) clearInterval(importPollTimer);
@@ -416,9 +445,87 @@ function closeImportModal() {
   loadStats();
 }
 
+// Handle folder selection from file picker
+document.addEventListener('DOMContentLoaded', () => {
+  const folderInput = document.getElementById('folderInput');
+  if (folderInput) {
+    folderInput.addEventListener('change', () => {
+      const files = folderInput.files;
+      if (files.length > 0) {
+        // Extract the folder name from the first file's webkitRelativePath
+        const firstFile = files[0];
+        let folderName = 'Pasta selecionada';
+        if (firstFile.webkitRelativePath) {
+          const pathParts = firstFile.webkitRelativePath.split('/');
+          folderName = pathParts[0] || 'Pasta selecionada';
+        }
+        // Count .tr2 files
+        const tr2Count = Array.from(files).filter(f => f.name.endsWith('.tr2')).length;
+        document.getElementById('folderSelected').textContent = `📁 ${folderName} (${tr2Count} .tr2 arquivo(s))`;
+      }
+    });
+  }
+});
+
 async function startImport() {
-  const folder = document.getElementById('importFolder').value.trim();
-  if (!folder) return;
+  const folderInput = document.getElementById('folderInput');
+
+  // Try to use folder from file picker first
+  if (folderInput && folderInput.files.length > 0) {
+    // Get all .tr2 files from the selection
+    const tr2Files = Array.from(folderInput.files).filter(f => f.name.endsWith('.tr2'));
+
+    if (tr2Files.length === 0) {
+      alert('Nenhum arquivo .tr2 encontrado na pasta selecionada');
+      return;
+    }
+
+    // Create FormData with the selected files
+    const formData = new FormData();
+    tr2Files.forEach(file => {
+      formData.append('files', file);
+    });
+
+    // Use direct file upload instead of folder path
+    await startImportFromFiles(formData);
+  } else {
+    // Fallback to manual path input
+    const folder = document.getElementById('importFolder').value.trim();
+    if (!folder) {
+      alert('Selecione uma pasta ou informe um caminho manualmente');
+      return;
+    }
+    await startImportFromPath(folder);
+  }
+}
+
+async function startImportFromPath(folder) {
+  document.getElementById('btnStartImport').disabled = true;
+  document.getElementById('importProgress').style.display = 'flex';
+
+  const r = await fetch('/api/import', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ folder }),
+  }).then(r => r.json());
+
+  if (r.error) { alert(r.error); document.getElementById('btnStartImport').disabled = false; return; }
+
+  importPollTimer = setInterval(pollImport, 500);
+}
+
+async function startImportFromFiles(formData) {
+  document.getElementById('btnStartImport').disabled = true;
+  document.getElementById('importProgress').style.display = 'flex';
+
+  const r = await fetch('/api/import/files', {
+    method: 'POST',
+    body: formData,
+  }).then(r => r.json());
+
+  if (r.error) { alert(r.error); document.getElementById('btnStartImport').disabled = false; return; }
+
+  importPollTimer = setInterval(pollImport, 500);
 
   document.getElementById('btnStartImport').disabled = true;
   document.getElementById('importProgress').style.display = 'flex';
@@ -458,15 +565,55 @@ function openExportModal() {
   document.getElementById('exportProgress').style.display = 'none';
   document.getElementById('btnStartExport').disabled = false;
   document.getElementById('exportErrors').textContent = '';
+  document.getElementById('exportFolderInput').value = '';
+  document.getElementById('exportFolderSelected').textContent = 'Nenhuma pasta selecionada';
+  document.getElementById('exportFolder').value = '';
 }
 function closeExportModal() {
   if (exportPollTimer) clearInterval(exportPollTimer);
   document.getElementById('exportModal').classList.add('hidden');
 }
 
+// Handle export folder selection from file picker
+document.addEventListener('DOMContentLoaded', () => {
+  const exportFolderInput = document.getElementById('exportFolderInput');
+  if (exportFolderInput) {
+    exportFolderInput.addEventListener('change', () => {
+      if (exportFolderInput.files.length > 0) {
+        const firstFile = exportFolderInput.files[0];
+        let folderName = 'Pasta selecionada';
+        if (firstFile.webkitRelativePath) {
+          const pathParts = firstFile.webkitRelativePath.split('/');
+          folderName = pathParts[0] || 'Pasta selecionada';
+        }
+        document.getElementById('exportFolderSelected').textContent = `📁 ${folderName}`;
+      }
+    });
+  }
+});
+
 async function startBatchExport() {
-  const folder = document.getElementById('exportFolder').value.trim();
-  if (!folder) return;
+  const exportFolderInput = document.getElementById('exportFolderInput');
+  let folder = null;
+
+  // Try to get the folder from the file picker
+  if (exportFolderInput && exportFolderInput.files.length > 0) {
+    const firstFile = exportFolderInput.files[0];
+    if (firstFile.webkitRelativePath) {
+      const pathParts = firstFile.webkitRelativePath.split('/');
+      folder = pathParts[0];
+    }
+  }
+
+  // Fallback to manual path input
+  if (!folder) {
+    folder = document.getElementById('exportFolder').value.trim();
+  }
+
+  if (!folder) {
+    alert('Selecione uma pasta ou informe um caminho manualmente');
+    return;
+  }
 
   document.getElementById('btnStartExport').disabled = true;
   document.getElementById('exportProgress').style.display = 'flex';
