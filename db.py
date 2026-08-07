@@ -54,33 +54,42 @@ def init_db():
         """)
 
 
-def upsert_file(filename, filepath, name_field, encoding, string_count, strings_data, is_translatable=True):
-    """Insert or replace a file and all its strings."""
+def upsert_file(filename, filepath, name_field, encoding, string_count, strings_data, is_translatable=True, conn=None):
+    """Insert or replace a file and all its strings.
+
+    If `conn` is given, reuses that open connection/transaction (caller commits) —
+    lets batch imports avoid opening a new SQLite connection per file.
+    """
+    if conn is not None:
+        return _upsert_file(conn, filename, filepath, name_field, encoding, string_count, strings_data, is_translatable)
     with get_conn() as conn:
-        cur = conn.execute("""
-            INSERT INTO files (filename, filepath, name_field, encoding, string_count, is_translatable)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(filename) DO UPDATE SET
-                filepath=excluded.filepath,
-                name_field=excluded.name_field,
-                encoding=excluded.encoding,
-                string_count=excluded.string_count,
-                is_translatable=excluded.is_translatable
-        """, (filename, filepath, name_field, encoding, string_count, 1 if is_translatable else 0))
+        return _upsert_file(conn, filename, filepath, name_field, encoding, string_count, strings_data, is_translatable)
 
-        file_id = conn.execute("SELECT id FROM files WHERE filename=?", (filename,)).fetchone()['id']
 
-        # Upsert strings (preserve existing translations)
-        for s in strings_data:
-            conn.execute("""
-                INSERT INTO strings (file_id, string_index, original, is_empty)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(file_id, string_index) DO UPDATE SET
-                    original=excluded.original,
-                    is_empty=excluded.is_empty
-            """, (file_id, s['id'], s['original'], 1 if s['original'] == '' else 0))
+def _upsert_file(conn, filename, filepath, name_field, encoding, string_count, strings_data, is_translatable):
+    conn.execute("""
+        INSERT INTO files (filename, filepath, name_field, encoding, string_count, is_translatable)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(filename) DO UPDATE SET
+            filepath=excluded.filepath,
+            name_field=excluded.name_field,
+            encoding=excluded.encoding,
+            string_count=excluded.string_count,
+            is_translatable=excluded.is_translatable
+    """, (filename, filepath, name_field, encoding, string_count, 1 if is_translatable else 0))
 
-        _update_translated_count(conn, file_id)
+    file_id = conn.execute("SELECT id FROM files WHERE filename=?", (filename,)).fetchone()['id']
+
+    # Upsert strings (preserve existing translations)
+    conn.executemany("""
+        INSERT INTO strings (file_id, string_index, original, is_empty)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(file_id, string_index) DO UPDATE SET
+            original=excluded.original,
+            is_empty=excluded.is_empty
+    """, [(file_id, s['id'], s['original'], 1 if s['original'] == '' else 0) for s in strings_data])
+
+    _update_translated_count(conn, file_id)
     return file_id
 
 
@@ -125,6 +134,31 @@ def get_file_strings(file_id):
     return [dict(r) for r in rows]
 
 
+def search_strings(query, page=1, per_page=50, only_translatable=True):
+    offset = (page - 1) * per_page
+    conditions = ["(s.original LIKE ? OR s.translated LIKE ?)"]
+    params = [f'%{query}%', f'%{query}%']
+    if only_translatable:
+        conditions.append("f.is_translatable=1")
+    where = "WHERE " + " AND ".join(conditions)
+
+    with get_conn() as conn:
+        total = conn.execute(
+            f"SELECT COUNT(*) FROM strings s JOIN files f ON s.file_id=f.id {where}",
+            params
+        ).fetchone()[0]
+        rows = conn.execute(
+            f"""SELECT s.file_id, s.string_index, s.original, s.translated,
+                       f.filename, f.name_field
+                FROM strings s JOIN files f ON s.file_id=f.id
+                {where}
+                ORDER BY f.filename, s.string_index
+                LIMIT ? OFFSET ?""",
+            params + [per_page, offset]
+        ).fetchall()
+    return [dict(r) for r in rows], total
+
+
 def update_translation(file_id, string_index, translated):
     with get_conn() as conn:
         conn.execute("""
@@ -162,3 +196,17 @@ def get_file_by_id(file_id):
     with get_conn() as conn:
         row = conn.execute("SELECT * FROM files WHERE id=?", (file_id,)).fetchone()
     return dict(row) if row else None
+
+
+def delete_file(file_id):
+    """Remove a file and its strings (cascade) from the database."""
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM files WHERE id=?", (file_id,))
+    return cur.rowcount > 0
+
+
+def delete_all_files():
+    """Remove every file and its strings (cascade) from the database."""
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM files")
+    return cur.rowcount

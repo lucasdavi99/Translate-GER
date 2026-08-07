@@ -56,6 +56,33 @@ python3 main.py inject traducoes.json original.tr2 --no-validate
 python3 main.py validate arquivo.tr2
 ```
 
+### 5. Extrair/recompilar um `.qpck`
+
+O jogo não usa arquivos `.tr2` soltos em disco — todo o conteúdo (incluindo
+os textos) fica empacotado dentro de containers `.qpck`
+(`data.qpck`, `bin.qpck`, `bin_patch.qpck`, `conf.qpck`, na pasta de
+instalação do jogo). Para aplicar uma tradução é preciso extrair, traduzir
+os `.tr2` extraídos e recompilar o `.qpck`:
+
+```bash
+# 1. Extrai todos os arquivos do container (não só os .tr2)
+python3 main.py qpck-extract data.qpck data_extraido/
+
+# 2. Extraia/edite/injete as traduções nos .tr2 de data_extraido/
+#    (mesmos comandos extract/inject acima, sobrescrevendo os arquivos
+#    ali mesmo, com o mesmo nome)
+
+# 3. Recompila um novo .qpck com as traduções aplicadas
+python3 main.py qpck-build data_extraido/ data_ptbr.qpck
+```
+
+Depois, substitua o `.qpck` original na pasta do jogo pelo novo (com
+backup do original). Veja `TUTORIAL.md` para o passo a passo completo.
+
+O formato `.qpck` (container: magic + tabela de offset/hash/tamanho por
+arquivo, dados concatenados) foi confirmado a partir do projeto `qpckEater`
+(C#), que já fazia extração/recompilação para este jogo.
+
 ## Estrutura do Arquivo .tr2
 
 ```

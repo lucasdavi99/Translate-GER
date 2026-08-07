@@ -5,12 +5,43 @@ from flask import Flask, request, jsonify, render_template, send_file
 import tempfile
 from werkzeug.utils import secure_filename
 
+import re
+
 import db
 from tr2_parser import parse_tr2
 from tr2_injector import inject_tr2
+from qpck_archive import extract_all as qpck_extract_all, build_qpck
+from lang_detect import is_english
+
+# Recovers the "NNNNNNNN_HASH" stem qpck-extract uses for filenames, even out
+# of a name that's been mangled by an upload path (e.g. secure_filename()
+# collapsing "Arquivos .tr2/00027584_....tr2" into
+# "Arquivos_.tr2_00027584_....tr2"). Needed because the file a translation
+# was imported from (DB filepath, possibly a temp upload dir) is not
+# necessarily the extraction_dir that qpck-build packages from — the two
+# must be matched up by the canonical extracted filename, not by path.
+_HASH_STEM_RE = re.compile(r'(\d{8}_[0-9A-Fa-f]{16})')
+
+
+def _extracted_filename_in(extraction_dir, filename, fallback_path):
+    """Best-effort: find the file in extraction_dir that corresponds to a
+    (possibly mangled) DB filename, by its embedded NNNNNNNN_HASH stem."""
+    m = _HASH_STEM_RE.search(filename)
+    if m:
+        ext = os.path.splitext(filename)[1] or '.tr2'
+        candidate = os.path.join(extraction_dir, m.group(1) + ext)
+        if os.path.exists(candidate):
+            return candidate
+    direct = os.path.join(extraction_dir, filename)
+    if os.path.exists(direct):
+        return direct
+    return fallback_path
 
 app = Flask(__name__)
 app.config['JSON_AS_ASCII'] = False  # send Japanese/accented chars as-is
+# Default Werkzeug/Flask limit is 1000 form parts, but a full .tr2 folder can
+# have tens of thousands of files uploaded as one multipart request.
+app.config['MAX_FORM_PARTS'] = 200_000
 db.init_db()
 
 # ── Import state (shared across requests) ────────────────────────────────────
@@ -23,6 +54,58 @@ _import_lock = threading.Lock()
 @app.route('/')
 def index():
     return render_template('index.html')
+
+
+# ── Native filesystem pickers ─────────────────────────────────────────────────
+# The app and browser run on the same machine, and operations like qpck-extract
+# / qpck-build need real absolute filesystem paths (not uploaded files — the
+# .qpck can be gigabytes). A browser <input webkitdirectory> can't hand back an
+# absolute path for security reasons, so instead we pop a native OS dialog from
+# the server process itself via tkinter and return whatever the user picked.
+
+def _native_dialog(kind, **kwargs):
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes('-topmost', True)
+    try:
+        if kind == 'dir':
+            path = filedialog.askdirectory(**kwargs)
+        elif kind == 'open':
+            path = filedialog.askopenfilename(**kwargs)
+        elif kind == 'save':
+            path = filedialog.asksaveasfilename(**kwargs)
+        else:
+            raise ValueError(f"kind desconhecido: {kind}")
+    finally:
+        root.destroy()
+    return path or None
+
+
+@app.route('/api/browse/folder')
+def api_browse_folder():
+    path = _native_dialog('dir', title='Selecione a pasta')
+    return jsonify({'path': path})
+
+
+@app.route('/api/browse/qpck-open')
+def api_browse_qpck_open():
+    path = _native_dialog(
+        'open', title='Selecione o arquivo .qpck',
+        filetypes=[('Arquivos .qpck', '*.qpck'), ('Todos os arquivos', '*.*')],
+    )
+    return jsonify({'path': path})
+
+
+@app.route('/api/browse/qpck-save')
+def api_browse_qpck_save():
+    path = _native_dialog(
+        'save', title='Salvar .qpck como', defaultextension='.qpck',
+        filetypes=[('Arquivos .qpck', '*.qpck'), ('Todos os arquivos', '*.*')],
+    )
+    return jsonify({'path': path})
 
 
 # ── Stats ─────────────────────────────────────────────────────────────────────
@@ -50,6 +133,20 @@ def api_files():
     return jsonify({'files': files, 'total': total, 'page': page, 'per_page': per_page})
 
 
+# ── Search string content ─────────────────────────────────────────────────────
+
+@app.route('/api/search')
+def api_search():
+    query = request.args.get('q', '').strip()
+    page = int(request.args.get('page', 1))
+    per_page = int(request.args.get('per_page', 50))
+    if not query:
+        return jsonify({'results': [], 'total': 0, 'page': page, 'per_page': per_page})
+
+    results, total = db.search_strings(query, page=page, per_page=per_page)
+    return jsonify({'results': results, 'total': total, 'page': page, 'per_page': per_page})
+
+
 # ── Strings for a file ────────────────────────────────────────────────────────
 
 @app.route('/api/files/<int:file_id>/strings')
@@ -57,6 +154,24 @@ def api_strings(file_id):
     strings = db.get_file_strings(file_id)
     file_info = db.get_file_by_id(file_id)
     return jsonify({'strings': strings, 'file': file_info})
+
+
+# ── Delete a file ─────────────────────────────────────────────────────────────
+
+@app.route('/api/files/<int:file_id>', methods=['DELETE'])
+def api_delete_file(file_id):
+    ok = db.delete_file(file_id)
+    if not ok:
+        return jsonify({'error': 'Arquivo não encontrado'}), 404
+    stats = db.get_stats()
+    return jsonify({'ok': True, 'stats': stats})
+
+
+@app.route('/api/files', methods=['DELETE'])
+def api_delete_all_files():
+    count = db.delete_all_files()
+    stats = db.get_stats()
+    return jsonify({'ok': True, 'deleted': count, 'stats': stats})
 
 
 # ── Save a translation ────────────────────────────────────────────────────────
@@ -72,47 +187,62 @@ def api_save_translation(file_id, string_index):
 
 # ── Bulk import from folder ───────────────────────────────────────────────────
 
-def _do_import(folder_path):
+_IMPORT_COMMIT_BATCH = 20
+
+
+def _do_import(folder_path, only_english=False):
     global _import_state
     files = [f for f in os.listdir(folder_path) if f.endswith('.tr2')]
     with _import_lock:
-        _import_state = {'running': True, 'done': 0, 'total': len(files), 'errors': []}
+        _import_state = {'running': True, 'done': 0, 'total': len(files), 'errors': [], 'skipped': 0}
 
-    for fname in files:
-        fpath = os.path.join(folder_path, fname)
-        try:
-            parsed = parse_tr2(fpath)
-            meta = parsed['metadata']
-            db.upsert_file(
-                filename=meta['filename'],
-                filepath=fpath,
-                name_field=meta['name_field'],
-                encoding=meta['encoding'],
-                string_count=meta['string_count'],
-                strings_data=parsed['strings'],
-                is_translatable=True,
-            )
-        except ValueError as e:
-            if 'não traduzível' in str(e) or 'Pointer table' in str(e):
-                # Non-translatable structural file — register but skip strings
+    # Reuse one SQLite connection/transaction across the whole batch instead of
+    # opening a fresh connection per file — the per-file connection churn was
+    # the main reason large imports were slow.
+    with db.get_conn() as conn:
+        for i, fname in enumerate(files):
+            fpath = os.path.join(folder_path, fname)
+            try:
+                parsed = parse_tr2(fpath)
+                meta = parsed['metadata']
+                if only_english and not is_english(parsed['strings']):
+                    with _import_lock:
+                        _import_state['skipped'] += 1
+                    continue
                 db.upsert_file(
-                    filename=fname,
+                    filename=meta['filename'],
                     filepath=fpath,
-                    name_field='',
-                    encoding='',
-                    string_count=0,
-                    strings_data=[],
-                    is_translatable=False,
+                    name_field=meta['name_field'],
+                    encoding=meta['encoding'],
+                    string_count=meta['string_count'],
+                    strings_data=parsed['strings'],
+                    is_translatable=True,
+                    conn=conn,
                 )
-            else:
+            except ValueError as e:
+                if 'não traduzível' in str(e) or 'Pointer table' in str(e):
+                    # Non-translatable structural file — register but skip strings
+                    db.upsert_file(
+                        filename=fname,
+                        filepath=fpath,
+                        name_field='',
+                        encoding='',
+                        string_count=0,
+                        strings_data=[],
+                        is_translatable=False,
+                        conn=conn,
+                    )
+                else:
+                    with _import_lock:
+                        _import_state['errors'].append(f"{fname}: {e}")
+            except Exception as e:
                 with _import_lock:
                     _import_state['errors'].append(f"{fname}: {e}")
-        except Exception as e:
-            with _import_lock:
-                _import_state['errors'].append(f"{fname}: {e}")
-        finally:
-            with _import_lock:
-                _import_state['done'] += 1
+            finally:
+                with _import_lock:
+                    _import_state['done'] += 1
+                if (i + 1) % _IMPORT_COMMIT_BATCH == 0:
+                    conn.commit()
 
     with _import_lock:
         _import_state['running'] = False
@@ -122,12 +252,13 @@ def _do_import(folder_path):
 def api_import():
     data = request.get_json()
     folder = data.get('folder', '').strip()
+    only_english = bool(data.get('only_english', False))
     if not folder or not os.path.isdir(folder):
         return jsonify({'error': 'Pasta inválida ou não encontrada'}), 400
     with _import_lock:
         if _import_state['running']:
             return jsonify({'error': 'Importação já em andamento'}), 409
-    t = threading.Thread(target=_do_import, args=(folder,), daemon=True)
+    t = threading.Thread(target=_do_import, args=(folder, only_english), daemon=True)
     t.start()
     return jsonify({'ok': True, 'message': 'Importação iniciada'})
 
@@ -140,6 +271,8 @@ def api_import_files():
     files = request.files.getlist('files')
     if not files or len(files) == 0:
         return jsonify({'error': 'Nenhum arquivo selecionado'}), 400
+
+    only_english = request.form.get('only_english', 'false').lower() == 'true'
 
     with _import_lock:
         if _import_state['running']:
@@ -155,7 +288,7 @@ def api_import_files():
             file.save(os.path.join(temp_folder, secure_name))
 
     # Start import from temp folder
-    t = threading.Thread(target=_do_import, args=(temp_folder,), daemon=True)
+    t = threading.Thread(target=_do_import, args=(temp_folder, only_english), daemon=True)
     t.start()
     return jsonify({'ok': True, 'message': 'Importação iniciada'})
 
@@ -175,47 +308,37 @@ def api_export_file(file_id):
         return jsonify({'error': 'Arquivo não encontrado'}), 404
 
     strings = db.get_file_strings(file_id)
-
-    # Build the JSON structure that inject_tr2 expects
-    json_data = {
-        'metadata': {
-            'filename': file_info['filename'],
-            'name_field': file_info['name_field'],
-            'string_count': file_info['string_count'],
-            'encoding': file_info['encoding'],
-            'total_size': 0,
-            'data_block_base': None,
-            'data_block_size': None,
-            'pointer_table_offset': None,
-        },
-        'strings': [
-            {
-                'id': s['string_index'],
-                'original': s['original'],
-                'translated': s['translated'],
-                'encoding': file_info['encoding'],
-                'size_original': len(s['original'].encode(file_info['encoding'] or 'utf-8', errors='replace')),
-            }
-            for s in strings
-        ],
-    }
+    translated_by_index = {s['string_index']: s['translated'] for s in strings}
 
     original_path = file_info['filepath']
     if not os.path.exists(original_path):
         return jsonify({'error': f"Arquivo original não encontrado: {original_path}"}), 404
 
-    # We need pointer_table_offset from the original file
+    # Re-parse the original to get authoritative column_id/cell_index per
+    # string (not stored in the DB) — the flat 'id' order matches the
+    # DB's string_index because both come from the same parse_tr2() call
+    # order at import time.
     from tr2_parser import parse_tr2 as _parse
     try:
         orig_parsed = _parse(original_path)
-        json_data['metadata'].update({
-            'total_size': orig_parsed['metadata']['total_size'],
-            'data_block_base': orig_parsed['metadata']['data_block_base'],
-            'data_block_size': orig_parsed['metadata']['data_block_size'],
-            'pointer_table_offset': orig_parsed['metadata']['pointer_table_offset'],
-        })
     except Exception as e:
         return jsonify({'error': f"Erro ao re-parsear original: {e}"}), 500
+
+    json_data = {
+        'metadata': orig_parsed['metadata'],
+        'strings': [
+            {
+                'id': s['id'],
+                'column_id': s['column_id'],
+                'cell_index': s['cell_index'],
+                'original': s['original'],
+                'translated': translated_by_index.get(s['id'], ''),
+                'encoding': s['encoding'],
+                'size_original': s['size_original'],
+            }
+            for s in orig_parsed['strings']
+        ],
+    }
 
     with tempfile.NamedTemporaryFile(suffix='.json', delete=False, mode='w', encoding='utf-8') as jf:
         json.dump(json_data, jf, ensure_ascii=False)
@@ -256,6 +379,7 @@ def _do_batch_export(output_folder):
     for file_info in to_export:
         try:
             strings = db.get_file_strings(file_info['id'])
+            translated_by_index = {s['string_index']: s['translated'] for s in strings}
             from tr2_parser import parse_tr2 as _parse
             orig_parsed = _parse(file_info['filepath'])
 
@@ -263,13 +387,15 @@ def _do_batch_export(output_folder):
                 'metadata': {**orig_parsed['metadata'], 'filename': file_info['filename']},
                 'strings': [
                     {
-                        'id': s['string_index'],
+                        'id': s['id'],
+                        'column_id': s['column_id'],
+                        'cell_index': s['cell_index'],
                         'original': s['original'],
-                        'translated': s['translated'],
-                        'encoding': file_info['encoding'],
-                        'size_original': 0,
+                        'translated': translated_by_index.get(s['id'], ''),
+                        'encoding': s['encoding'],
+                        'size_original': s['size_original'],
                     }
-                    for s in strings
+                    for s in orig_parsed['strings']
                 ],
             }
 
@@ -311,5 +437,164 @@ def api_export_status():
         return jsonify(dict(_export_state))
 
 
+# ── .qpck extraction ──────────────────────────────────────────────────────────
+
+_qpck_extract_state = {'running': False, 'done': 0, 'total': 0, 'errors': []}
+_qpck_extract_lock = threading.Lock()
+
+
+def _do_qpck_extract(qpck_path, output_dir):
+    global _qpck_extract_state
+
+    def progress_cb(done, total):
+        with _qpck_extract_lock:
+            _qpck_extract_state['done'] = done
+            _qpck_extract_state['total'] = total
+
+    try:
+        results = qpck_extract_all(qpck_path, output_dir, progress_cb=progress_cb)
+        tr2_count = sum(1 for r in results if r['extension'] == '.tr2')
+        with _qpck_extract_lock:
+            _qpck_extract_state['tr2_count'] = tr2_count
+        # Feed extracted .tr2 straight into the translation database
+        _do_import(output_dir)
+    except Exception as e:
+        with _qpck_extract_lock:
+            _qpck_extract_state['errors'].append(str(e))
+    finally:
+        with _qpck_extract_lock:
+            _qpck_extract_state['running'] = False
+
+
+@app.route('/api/qpck/extract', methods=['POST'])
+def api_qpck_extract():
+    global _qpck_extract_state
+    data = request.get_json()
+    qpck_path = data.get('qpck_path', '').strip()
+    output_dir = data.get('output_dir', '').strip()
+    if not qpck_path or not os.path.isfile(qpck_path):
+        return jsonify({'error': 'Arquivo .qpck inválido ou não encontrado'}), 400
+    if not output_dir:
+        return jsonify({'error': 'Pasta de saída não informada'}), 400
+    with _qpck_extract_lock:
+        if _qpck_extract_state['running']:
+            return jsonify({'error': 'Extração já em andamento'}), 409
+        _qpck_extract_state = {'running': True, 'done': 0, 'total': 0, 'tr2_count': 0, 'errors': []}
+    t = threading.Thread(target=_do_qpck_extract, args=(qpck_path, output_dir), daemon=True)
+    t.start()
+    return jsonify({'ok': True, 'message': 'Extração iniciada'})
+
+
+@app.route('/api/qpck/extract/status')
+def api_qpck_extract_status():
+    with _qpck_extract_lock:
+        return jsonify(dict(_qpck_extract_state))
+
+
+# ── .qpck rebuild ─────────────────────────────────────────────────────────────
+
+_qpck_build_state = {'running': False, 'phase': '', 'done': 0, 'total': 0, 'errors': []}
+_qpck_build_lock = threading.Lock()
+
+
+def _do_qpck_build(extraction_dir, output_qpck):
+    global _qpck_build_state
+
+    files, _ = db.get_files(page=1, per_page=999999, only_untranslated=False)
+    to_inject = [f for f in files if f['translated_count'] > 0]
+
+    with _qpck_build_lock:
+        _qpck_build_state = {
+            'running': True, 'phase': 'injecting',
+            'done': 0, 'total': len(to_inject), 'errors': [],
+        }
+
+    for file_info in to_inject:
+        try:
+            # The file must be injected in-place inside extraction_dir —
+            # that's what build_qpck() below actually reads from. DB
+            # filepath (e.g. a temp upload dir from a past import) is only
+            # used as a fallback if no match is found in extraction_dir.
+            target_path = _extracted_filename_in(
+                extraction_dir, file_info['filename'], file_info['filepath']
+            )
+            if not os.path.exists(target_path):
+                raise FileNotFoundError(
+                    f"Arquivo correspondente não encontrado em {extraction_dir} "
+                    f"(esperado algo como NNNNNNNN_HASH.tr2 para {file_info['filename']})"
+                )
+
+            strings = db.get_file_strings(file_info['id'])
+            translated_by_index = {s['string_index']: s['translated'] for s in strings}
+            orig_parsed = parse_tr2(target_path)
+
+            json_data = {
+                'metadata': {**orig_parsed['metadata'], 'filename': file_info['filename']},
+                'strings': [
+                    {
+                        'id': s['id'],
+                        'column_id': s['column_id'],
+                        'cell_index': s['cell_index'],
+                        'original': s['original'],
+                        'translated': translated_by_index.get(s['id'], ''),
+                        'encoding': s['encoding'],
+                        'size_original': s['size_original'],
+                    }
+                    for s in orig_parsed['strings']
+                ],
+            }
+
+            with tempfile.NamedTemporaryFile(suffix='.json', delete=False, mode='w', encoding='utf-8') as jf:
+                json.dump(json_data, jf, ensure_ascii=False)
+                json_tmp = jf.name
+
+            inject_tr2(json_tmp, target_path, target_path)
+            os.unlink(json_tmp)
+        except Exception as e:
+            with _qpck_build_lock:
+                _qpck_build_state['errors'].append(f"{file_info['filename']}: {e}")
+        finally:
+            with _qpck_build_lock:
+                _qpck_build_state['done'] += 1
+
+    def progress_cb(done, total):
+        with _qpck_build_lock:
+            _qpck_build_state['phase'] = 'building'
+            _qpck_build_state['done'] = done
+            _qpck_build_state['total'] = total
+
+    try:
+        build_qpck(extraction_dir, output_qpck, progress_cb=progress_cb)
+    except Exception as e:
+        with _qpck_build_lock:
+            _qpck_build_state['errors'].append(str(e))
+    finally:
+        with _qpck_build_lock:
+            _qpck_build_state['running'] = False
+
+
+@app.route('/api/qpck/build', methods=['POST'])
+def api_qpck_build():
+    data = request.get_json()
+    extraction_dir = data.get('extraction_dir', '').strip()
+    output_qpck = data.get('output_qpck', '').strip()
+    if not extraction_dir or not os.path.isdir(extraction_dir):
+        return jsonify({'error': 'Pasta de extração inválida ou não encontrada'}), 400
+    if not output_qpck:
+        return jsonify({'error': 'Caminho de saída do .qpck não informado'}), 400
+    with _qpck_build_lock:
+        if _qpck_build_state['running']:
+            return jsonify({'error': 'Recompilação já em andamento'}), 409
+    t = threading.Thread(target=_do_qpck_build, args=(extraction_dir, output_qpck), daemon=True)
+    t.start()
+    return jsonify({'ok': True, 'message': 'Recompilação iniciada'})
+
+
+@app.route('/api/qpck/build/status')
+def api_qpck_build_status():
+    with _qpck_build_lock:
+        return jsonify(dict(_qpck_build_state))
+
+
 if __name__ == '__main__':
-    app.run(debug=True, port=5000)
+    app.run(debug=True, port=5000, threaded=True)

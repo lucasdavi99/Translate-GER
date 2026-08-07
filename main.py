@@ -6,6 +6,7 @@ import os
 from tr2_parser import export_json, parse_tr2
 from tr2_injector import inject_tr2, validate_injection
 from validators import validate_tr2
+from qpck_archive import extract_all, build_qpck
 
 
 def cmd_extract(args):
@@ -53,6 +54,27 @@ def cmd_validate(args):
         print(f"Arquivo: {args.input}  →  OK")
 
 
+def cmd_qpck_extract(args):
+    try:
+        results = extract_all(args.qpck, args.output_dir)
+        tr2_count = sum(1 for r in results if r['extension'] == '.tr2')
+        print(f"Extraído: {len(results)} arquivo(s) → {args.output_dir}")
+        print(f"  .tr2 (traduzíveis): {tr2_count}")
+    except Exception as e:
+        print(f"ERRO na extração do .qpck: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+def cmd_qpck_build(args):
+    try:
+        summary = build_qpck(args.folder, args.output)
+        print(f"Recompilado: {summary['file_count']} arquivo(s) → {summary['output_path']}")
+        print(f"  Tamanho total: {summary['total_size']} bytes")
+    except Exception as e:
+        print(f"ERRO ao recompilar .qpck: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog='main.py',
@@ -78,6 +100,18 @@ def build_parser():
     p_val = sub.add_parser('validate', help='Validar estrutura de um arquivo .tr2')
     p_val.add_argument('input', help='Arquivo .tr2 a validar')
     p_val.set_defaults(func=cmd_validate)
+
+    # qpck-extract
+    p_qx = sub.add_parser('qpck-extract', help='Extrair todos os arquivos de um .qpck')
+    p_qx.add_argument('qpck', help='Arquivo .qpck de entrada')
+    p_qx.add_argument('output_dir', help='Pasta de saída para os arquivos extraídos')
+    p_qx.set_defaults(func=cmd_qpck_extract)
+
+    # qpck-build
+    p_qb = sub.add_parser('qpck-build', help='Recompilar um .qpck a partir de uma pasta extraída')
+    p_qb.add_argument('folder', help='Pasta com os arquivos extraídos (nomes NNNNNNNN_HASH...)')
+    p_qb.add_argument('output', help='Arquivo .qpck de saída')
+    p_qb.set_defaults(func=cmd_qpck_build)
 
     return parser
 

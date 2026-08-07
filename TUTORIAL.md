@@ -199,17 +199,20 @@ sudo dnf install python3 python3-pip
 
 ### Dependências do Projeto
 
-O projeto precisa de apenas **uma dependência extra**: Flask (para a interface web).
+O projeto precisa de duas dependências extras: Flask (para a interface web) e langdetect
+(para o filtro opcional de "importar somente inglês").
 
 ```bash
-pip3 install flask
+pip3 install -r requirements.txt
 ```
 
 Ou se você preferir usar o comando `pip` (sem o `3`):
 
 ```bash
-pip install flask
+pip install -r requirements.txt
 ```
+
+Se preferir instalar manualmente: `pip install flask langdetect`.
 
 ---
 
@@ -779,7 +782,15 @@ echo Todos os arquivos foram processados!
 
 ## 🎮 Instalando a Tradução no Jogo
 
-Agora você tem seus arquivos `.tr2` traduzidos! Chegou a hora de colocá-los no jogo.
+Uma coisa importante: **o jogo não usa arquivos `.tr2` soltos em disco.**
+Não existe uma pasta `data/text` — todo o conteúdo do jogo, incluindo os
+textos, fica empacotado dentro de containers `.qpck`
+(`data.qpck`, `bin.qpck`, `bin_patch.qpck`, `conf.qpck`). Copiar um `.tr2`
+traduzido direto para dentro da pasta do jogo **não tem efeito nenhum** —
+o jogo simplesmente não lê esse caminho.
+
+Por isso o fluxo completo é: **extrair o `.qpck` → traduzir os `.tr2`
+extraídos → recompilar um novo `.qpck` → substituir o arquivo do jogo.**
 
 ### Passo 1: Localizando a Pasta do Jogo
 
@@ -800,60 +811,82 @@ C:\Program Files (x86)\Steam\steamapps\common\God Eater Resurrection
 
 > Se você tem o jogo em um local personalizado, procure pela pasta `God Eater Resurrection`.
 
-### Passo 2: Fazer um Backup dos Arquivos Originais
+Os textos ficam dentro de `data.qpck`, na raiz dessa pasta.
+
+### Passo 2: Fazer um Backup do `.qpck` Original
 
 **IMPORTANTE:** Sempre faça um backup antes de modificar!
 
-1. Abra a pasta do jogo
-2. Navegue até `data/text`
-3. **Copie a pasta inteira `text` para um local seguro:**
-   ```
-   C:\Backup\GER-Original\text
-   ```
+Copie `data.qpck` inteiro para um local seguro fora da pasta do jogo antes
+de mexer em qualquer coisa:
+```
+C:\Backup\GER-Original\data.qpck
+```
 
-Assim, se algo der errado, você pode restaurar os arquivos originais.
+Assim, se algo der errado, você pode restaurar o Steam sem precisar baixar
+o jogo de novo (ou usar "Verificar integridade dos arquivos do jogo" no
+Steam).
 
-### Passo 3: Copiar Arquivos Traduzidos
+### Passo 3: Extrair o `.qpck`
 
-1. Pegue seus arquivos `.tr2` traduzidos (os que você exportou)
-2. **Renomeie-os para ter o mesmo nome dos originais:**
-   ```
-   00000002_0001EB4FF23DBE41_ptbr.tr2 → 00000002_0001EB4FF23DBE41.tr2
-   ```
+Pela interface web (botão **"📦 Extrair de .qpck"**) ou pela CLI:
 
-3. **Copie para a pasta do jogo:**
-   ```
-   Origem:    C:\Usuarios\Seu Usuario\Downloads\00000002_0001EB4FF23DBE41.tr2
-   Destino:   C:\Program Files (x86)\Steam\steamapps\common\God Eater Resurrection\data\text
-   ```
+```bash
+python3 main.py qpck-extract "C:\...\God Eater Resurrection\data.qpck" data_extraido
+```
 
-4. Quando perguntado se deseja substituir o arquivo original, clique em **"Sim"**
+Isso extrai **todos** os arquivos do container (não só os `.tr2`) — pode
+ocupar vários GB, então escolha um destino com espaço livre. Na interface
+web, os `.tr2` encontrados já são importados automaticamente para tradução
+assim que a extração termina.
 
-### Passo 4: Iniciar o Jogo
+### Passo 4: Traduzir
 
-1. Abra o Steam e inicie **God Eater Resurrection**
-2. O jogo deve carregar normalmente
-3. Você deve ver a **tradução em português** em vez de francês!
+Traduza normalmente pela interface web, ou usando `extract`/`inject` pela
+CLI diretamente sobre os arquivos `.tr2` que caíram em `data_extraido/`
+(sobrescrevendo-os, com o mesmo nome).
 
-> Se o jogo der erro ao carregar, o arquivo foi corrompido. Restaure o backup e tente novamente.
+### Passo 5: Recompilar o `.qpck`
+
+Pela interface web (botão **"🛠️ Recompilar .qpck"**) ou pela CLI:
+
+```bash
+python3 main.py qpck-build data_extraido data_ptbr.qpck
+```
+
+Isso gera um **novo** arquivo `.qpck` — o original em `data_extraido/` (e o
+`data.qpck` do jogo) não são alterados nesse passo.
+
+### Passo 6: Substituir o Arquivo do Jogo
+
+1. Com o jogo **fechado**, copie `data_ptbr.qpck` para a pasta do jogo
+2. Renomeie para `data.qpck`, substituindo o original (que você já tem em
+   backup)
+3. Abra o Steam e inicie **God Eater Resurrection**
+4. Você deve ver a **tradução em português** em vez do idioma original!
+
+> Se o jogo der erro ao carregar, restaure o `data.qpck` de backup e tente
+> novamente (ou use "Verificar integridade dos arquivos do jogo" no Steam).
 
 ### Possíveis Problemas e Soluções
 
 #### O jogo não inicia ou dá erro
-- Você copiou o arquivo para a pasta correta?
-- O arquivo tem exatamente o mesmo nome do original?
-- O arquivo foi validado antes de usar?
-- Restaure do backup e tente novamente
+- O `.qpck` recompilado terminou sem erros (veja a barra de progresso/log)?
+- Você renomeou o arquivo corretamente para `data.qpck`?
+- Restaure o backup e tente novamente
 
 #### Vejo textos estranhos ou caracteres quebrados
 - Possível erro de encoding
-- O arquivo pode estar corrompido durante a tradução
+- O arquivo `.tr2` pode estar corrompido durante a tradução — rode
+  `python3 main.py validate` nele antes de recompilar
 - Restaure do backup e tente novamente
 
-#### O jogo inicia, mas continua em francês
-- Você substituiu o arquivo correto?
-- Talvez o jogo não recarregou o arquivo (feche e abra novamente)
-- Verifique se o arquivo foi realmente copiado para a pasta certa
+#### O jogo inicia, mas o texto continua no idioma original
+- O `.tr2` traduzido estava mesmo dentro da pasta `data_extraido/` usada
+  no `qpck-build`, com o mesmo nome do arquivo extraído?
+- Você recompilou depois de salvar as traduções (a recompilação lê o
+  banco de dados no momento em que você clica em "Recompilar")?
+- Você substituiu o `data.qpck` correto (o do jogo, não uma cópia)?
 
 ---
 

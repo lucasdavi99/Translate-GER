@@ -2,128 +2,201 @@ import struct
 import json
 import os
 from constants import (
-    MAGIC, OFFSET_NAME, OFFSET_DATA_BLOCK_BASE, OFFSET_DATA_BLOCK_SIZE,
-    OFFSET_STRING_COUNT, OFFSET_ENCODING, NAME_SIZE, ENCODING_SIZE,
-    POINTER_TABLE_SCAN_START, POINTER_TABLE_SCAN_END, DEFAULT_ENCODING,
+    MAGIC, HEADER_SIZE, TABLE_NAME_SIZE, COLUMN_INDEX_ENTRY_SIZE,
+    COLUMN_HEADER_SIZE, STRING_TYPES, DEFAULT_ENCODING,
 )
 
 
-def _find_pointer_table(data: bytes, string_count: int, data_size: int) -> int:
-    """
-    Locate the start of the pointer table by scanning for the DWORD equal to
-    string_count (which immediately precedes the first pointer).
+def _cstr(raw: bytes) -> str:
+    return raw.split(b'\x00', 1)[0].decode('utf-8', errors='ignore')
 
-    Returns the absolute file offset of ptr[0].
-    Raises ValueError if not found.
-    """
-    for offset in range(POINTER_TABLE_SCAN_START, POINTER_TABLE_SCAN_END, 4):
-        if offset + 4 > len(data):
-            break
-        if struct.unpack_from('<I', data, offset)[0] != string_count:
+
+def _pad48(text: str) -> bytes:
+    b = text.encode('utf-8')[:TABLE_NAME_SIZE]
+    return b + b'\x00' * (TABLE_NAME_SIZE - len(b))
+
+
+def _decode_column(col_bytes: bytes, ctype: str, array_size: int, cell_count: int, col_id: int):
+    """Parse the cells of a single string column (array_size<=1). Returns a list
+    of {'valid': bool, 'text': str}."""
+    offsets = list(struct.unpack_from(f'<{cell_count}i', col_bytes, COLUMN_HEADER_SIZE))
+    cells = []
+    for off in offsets:
+        if off >= len(col_bytes):
+            # IsInVaildOffset in GECV terms — no data stored for this row.
+            cells.append({'valid': False, 'text': ''})
             continue
-        candidate = offset + 4
-        if candidate + (string_count + 1) * 4 > len(data):
-            continue
-        ptrs = [struct.unpack_from('<I', data, candidate + i * 4)[0] for i in range(string_count + 1)]
-        if all(ptrs[i] <= ptrs[i + 1] for i in range(string_count)) and ptrs[string_count] <= data_size:
-            return candidate
-    raise ValueError(
-        f"Pointer table não encontrada para string_count={string_count}. "
-        "O arquivo pode ser do tipo dados (não traduzível)."
-    )
+        if ctype in ('UTF-16', 'UTF-16LE'):
+            end = off
+            while not (col_bytes[end] == 0 and col_bytes[end + 1] == 0):
+                end += 2
+                if end >= len(col_bytes):
+                    raise ValueError(f"Coluna {col_id}: string UTF-16 sem terminador (offset {off:#x})")
+            raw = bytes(col_bytes[off:end])
+            text = raw.decode('utf-16-le', errors='replace')
+        else:
+            try:
+                end = col_bytes.index(0, off)
+            except ValueError:
+                raise ValueError(f"Coluna {col_id}: string sem terminador nulo (offset {off:#x})")
+            raw = bytes(col_bytes[off:end])
+            text = raw.decode('ascii' if ctype == 'ASCII' else 'utf-8', errors='replace')
+        cells.append({'valid': True, 'text': text})
+    return cells
 
 
 def parse_tr2(filepath: str) -> dict:
-    """Read a .tr2 file and return its parsed structure."""
+    """Parse a .tr2 "table" file (GECV format): header + column index table +
+    a global row-id counter + one blob per column. Only string columns with
+    a single value per cell (the normal case for dialogue/captions) are
+    exposed as editable strings; everything else is preserved as an opaque
+    blob so round-tripping never touches it."""
     if not os.path.exists(filepath):
         raise FileNotFoundError(f"Arquivo não encontrado: {filepath}")
 
     with open(filepath, 'rb') as f:
         data = f.read()
 
-    if len(data) < 0x60:
+    if len(data) < HEADER_SIZE:
         raise ValueError(f"Arquivo muito pequeno: {len(data)} bytes")
-
     if data[:4] != MAGIC:
         raise ValueError(f"Magic inválido: {data[:4]!r} (esperado {MAGIC!r})")
 
-    name_raw = data[OFFSET_NAME:OFFSET_NAME + NAME_SIZE]
-    name = name_raw.split(b'\x00')[0].decode('utf-8', errors='ignore')
+    file_header_magic = bytes(data[4:8])
+    table_name_raw = bytes(data[8:8 + TABLE_NAME_SIZE])
+    table_name = _cstr(table_name_raw)
 
-    string_count = struct.unpack_from('<I', data, OFFSET_STRING_COUNT)[0]
-    if string_count == 0:
-        raise ValueError("STRING_COUNT é zero — arquivo sem strings.")
-    if string_count > 100_000:
-        raise ValueError(f"STRING_COUNT suspeito: {string_count}")
+    col_info_offset, col_count = struct.unpack_from('<ii', data, 0x38)
+    if col_count <= 0 or col_count > 10_000:
+        raise ValueError(f"Número de colunas suspeito: {col_count} — arquivo pode não ser traduzível.")
+    if col_info_offset + col_count * COLUMN_INDEX_ENTRY_SIZE > len(data):
+        raise ValueError("Tabela de colunas ultrapassa o fim do arquivo.")
 
-    base = struct.unpack_from('<I', data, OFFSET_DATA_BLOCK_BASE)[0]
-    data_size = struct.unpack_from('<I', data, OFFSET_DATA_BLOCK_SIZE)[0]
+    columns_index = []
+    pos = col_info_offset
+    for _ in range(col_count):
+        cid, coffset, cmagic, csize, usize = struct.unpack_from('<iiiii', data, pos)
+        columns_index.append({'id': cid, 'offset': coffset, 'magic': cmagic, 'csize': csize, 'usize': usize})
+        pos += COLUMN_INDEX_ENTRY_SIZE
 
-    if base + data_size > len(data):
+    # PC format: a global row-id counter sits right after the column index
+    # table (count:i32 + count*i32 ids). Every column shares this row count.
+    counter_pos = pos
+    if counter_pos + 4 > len(data):
+        raise ValueError("Contador de linhas ausente/truncado.")
+    row_count = struct.unpack_from('<i', data, counter_pos)[0]
+    counter_block_size = 4 + row_count * 4
+    if counter_pos + counter_block_size > len(data) or row_count < 0 or row_count > 1_000_000:
+        # Some structural/non-PC-format files have no row counter at all —
+        # same "not translatable" bucket as files with no string columns.
         raise ValueError(
-            f"Data block ({base:#x} + {data_size:#x} = {base+data_size:#x}) "
-            f"ultrapassa tamanho do arquivo ({len(data):#x})"
+            f"Contador de linhas suspeito ({row_count}) — "
+            "arquivo provavelmente estrutural (não traduzível)."
+        )
+    counter_block = bytes(data[counter_pos: counter_pos + counter_block_size])
+
+    columns = []
+    flat_strings = []
+
+    for col in columns_index:
+        col_start = col['offset']
+        col_end = col_start + col['csize']
+        if col_start < 0 or col_end > len(data):
+            raise ValueError(f"Coluna id={col['id']}: bytes fora dos limites do arquivo.")
+        col_bytes = bytes(data[col_start:col_end])
+
+        if len(col_bytes) < COLUMN_HEADER_SIZE:
+            # Too small to be a real column — treat as opaque.
+            columns.append({
+                'id': col['id'], 'magic': col['magic'], 'editable': False,
+                'csize': col['csize'], 'raw_blob': col_bytes,
+            })
+            continue
+
+        name = _cstr(col_bytes[0:48])
+        serial_left = bytes(col_bytes[48:56])
+        serial_right_version = bytes(col_bytes[56:64])
+        type_raw = bytes(col_bytes[64:112])
+        ctype = _cstr(type_raw)
+        data_70_73 = bytes(col_bytes[112:116])
+        data_74 = bytes(col_bytes[116:117])
+        data_75 = bytes(col_bytes[117:118])
+        array_size = struct.unpack_from('<h', col_bytes, 118)[0]
+        data_78_7b = bytes(col_bytes[120:124])
+        cell_count = struct.unpack_from('<i', col_bytes, 124)[0]
+
+        editable = (ctype in STRING_TYPES) and array_size <= 1 and 0 <= cell_count <= 1_000_000 \
+            and COLUMN_HEADER_SIZE + cell_count * 4 <= len(col_bytes)
+
+        column_entry = {
+            'id': col['id'], 'magic': col['magic'], 'name': name,
+            'type': ctype, 'array_size': array_size, 'cell_count': cell_count,
+            'editable': editable, 'csize': col['csize'],
+            'raw_header': {
+                'serial_left': serial_left,
+                'serial_right_version': serial_right_version,
+                'data_70_73': data_70_73, 'data_74': data_74, 'data_75': data_75,
+                'data_78_7b': data_78_7b,
+            },
+        }
+
+        if not editable:
+            column_entry['raw_blob'] = col_bytes
+            columns.append(column_entry)
+            continue
+
+        cells = _decode_column(col_bytes, ctype, array_size, cell_count, col['id'])
+        column_entry['cells'] = cells
+        columns.append(column_entry)
+
+        for idx, cell in enumerate(cells):
+            flat_strings.append({
+                'id': len(flat_strings),
+                'column_id': col['id'],
+                'cell_index': idx,
+                'original': cell['text'] if cell['valid'] else '',
+                'translated': '',
+                'encoding': ctype,
+                'size_original': len(cell['text'].encode('utf-8')) if cell['valid'] else 0,
+            })
+
+    if not flat_strings:
+        raise ValueError(
+            "Nenhuma coluna de texto traduzível encontrada — "
+            "arquivo provavelmente estrutural (não traduzível)."
         )
 
-    encoding_raw = data[OFFSET_ENCODING:OFFSET_ENCODING + ENCODING_SIZE]
-    encoding = encoding_raw.split(b'\x00')[0].decode('utf-8', errors='ignore').strip()
-    if not encoding:
-        encoding = DEFAULT_ENCODING
-
-    ptr_table_offset = _find_pointer_table(data, string_count, data_size)
-    pointers = [
-        struct.unpack_from('<I', data, ptr_table_offset + i * 4)[0]
-        for i in range(string_count + 1)
-    ]
-
-    strings = []
-    for i in range(string_count):
-        abs_start = base + pointers[i]
-        # End is start of next entry (pointers[i+1] exists for all i up to sc-1
-        # because we read sc+1 pointers).  For the last string pointers[sc]
-        # may point to trailing padding, which is fine — the null-strip below
-        # handles that correctly.
-        abs_end = base + pointers[i + 1]
-
-        if abs_start > len(data) or abs_end > len(data) or abs_end < abs_start:
-            raise ValueError(f"String {i}: offset fora dos limites ({abs_start:#x}-{abs_end:#x})")
-
-        string_bytes = data[abs_start:abs_end]
-        if string_bytes.endswith(b'\x00'):
-            string_bytes = string_bytes[:-1]
-
-        try:
-            text = string_bytes.decode(encoding, errors='replace')
-        except LookupError:
-            text = string_bytes.decode(DEFAULT_ENCODING, errors='replace')
-            encoding = DEFAULT_ENCODING
-
-        strings.append({
-            'id': i,
-            'original': text,
-            'translated': '',
-            'encoding': encoding,
-            'size_original': len(string_bytes),
-        })
+    main_encoding = next((c['type'] for c in columns if c.get('editable')), DEFAULT_ENCODING)
 
     return {
         'metadata': {
             'filename': os.path.basename(filepath),
-            'name_field': name,
-            'string_count': string_count,
-            'encoding': encoding,
+            'name_field': table_name,
+            'string_count': len(flat_strings),
+            'encoding': main_encoding,
             'total_size': len(data),
-            'data_block_base': base,
-            'data_block_size': data_size,
-            'pointer_table_offset': ptr_table_offset,
+            'column_count': col_count,
+            # Kept for backward compatibility with older JSON consumers;
+            # the new injector does not use these.
+            'data_block_base': None,
+            'data_block_size': None,
+            'pointer_table_offset': None,
         },
-        'strings': strings,
+        'strings': flat_strings,
+        '_internal': {
+            'file_header_magic': file_header_magic,
+            'table_name_raw': table_name_raw,
+            'col_info_offset': col_info_offset,
+            'counter_block': counter_block,
+            'columns': columns,
+        },
     }
 
 
 def export_json(filepath: str, output_path: str) -> str:
     """Parse a .tr2 file and write a JSON translation file."""
     parsed = parse_tr2(filepath)
+    exportable = {'metadata': parsed['metadata'], 'strings': parsed['strings']}
     with open(output_path, 'w', encoding='utf-8') as f:
-        json.dump(parsed, f, indent=2, ensure_ascii=False)
+        json.dump(exportable, f, indent=2, ensure_ascii=False)
     return output_path
