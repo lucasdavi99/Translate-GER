@@ -52,45 +52,128 @@ def init_db():
             CREATE INDEX IF NOT EXISTS idx_strings_translated ON strings(translated);
             CREATE INDEX IF NOT EXISTS idx_files_translatable ON files(is_translatable);
         """)
+        # 'files.file_kind' / 'strings.address' / 'strings.original_zh' were
+        # added later (GECV_STR.bin support) — SQLite has no "ADD COLUMN IF
+        # NOT EXISTS", so existing databases need an explicit migration.
+        _migrate_add_column(conn, 'files', 'file_kind', "TEXT NOT NULL DEFAULT 'tr2'")
+        _migrate_add_column(conn, 'strings', 'address', "TEXT")
+        _migrate_add_column(conn, 'strings', 'original_zh', "TEXT")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_strings_address ON strings(address)")
+
+        # bin.qpck pipeline: a file's identity is its locale path inside the
+        # .pres containers, and source_ref records every container it must be
+        # written back to.
+        _migrate_add_column(conn, 'files', 'inner_path', "TEXT")
+        _migrate_add_column(conn, 'files', 'source_ref', "TEXT")
+        # 'mt' marks a machine translation that nobody has reviewed yet.
+        _migrate_add_column(conn, 'strings', 'origin', "TEXT")
+        # Propagating a translation to every identical original is the single
+        # biggest saving in this corpus (~2.5x duplication), and it needs an
+        # index on the original text to stay fast over ~175k rows.
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_strings_original ON strings(original)")
 
 
-def upsert_file(filename, filepath, name_field, encoding, string_count, strings_data, is_translatable=True, conn=None):
+def _migrate_add_column(conn, table, column, decl):
+    cols = [row['name'] for row in conn.execute(f"PRAGMA table_info({table})")]
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+
+
+def upsert_file(filename, filepath, name_field, encoding, string_count, strings_data,
+                 is_translatable=True, file_kind='tr2', conn=None):
     """Insert or replace a file and all its strings.
 
     If `conn` is given, reuses that open connection/transaction (caller commits) —
     lets batch imports avoid opening a new SQLite connection per file.
     """
     if conn is not None:
-        return _upsert_file(conn, filename, filepath, name_field, encoding, string_count, strings_data, is_translatable)
+        return _upsert_file(conn, filename, filepath, name_field, encoding, string_count,
+                             strings_data, is_translatable, file_kind)
     with get_conn() as conn:
-        return _upsert_file(conn, filename, filepath, name_field, encoding, string_count, strings_data, is_translatable)
+        return _upsert_file(conn, filename, filepath, name_field, encoding, string_count,
+                             strings_data, is_translatable, file_kind)
 
 
-def _upsert_file(conn, filename, filepath, name_field, encoding, string_count, strings_data, is_translatable):
+def _upsert_file(conn, filename, filepath, name_field, encoding, string_count, strings_data,
+                  is_translatable, file_kind='tr2'):
     conn.execute("""
-        INSERT INTO files (filename, filepath, name_field, encoding, string_count, is_translatable)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO files (filename, filepath, name_field, encoding, string_count, is_translatable, file_kind)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(filename) DO UPDATE SET
             filepath=excluded.filepath,
             name_field=excluded.name_field,
             encoding=excluded.encoding,
             string_count=excluded.string_count,
-            is_translatable=excluded.is_translatable
-    """, (filename, filepath, name_field, encoding, string_count, 1 if is_translatable else 0))
+            is_translatable=excluded.is_translatable,
+            file_kind=excluded.file_kind
+    """, (filename, filepath, name_field, encoding, string_count, 1 if is_translatable else 0, file_kind))
 
     file_id = conn.execute("SELECT id FROM files WHERE filename=?", (filename,)).fetchone()['id']
 
-    # Upsert strings (preserve existing translations)
+    # Upsert strings (preserve existing translations). 'address'/'original_zh'
+    # are only meaningful for gecv_str/gecv_title files; absent for .tr2.
     conn.executemany("""
-        INSERT INTO strings (file_id, string_index, original, is_empty)
-        VALUES (?, ?, ?, ?)
+        INSERT INTO strings (file_id, string_index, original, is_empty, address, original_zh)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(file_id, string_index) DO UPDATE SET
             original=excluded.original,
-            is_empty=excluded.is_empty
-    """, [(file_id, s['id'], s['original'], 1 if s['original'] == '' else 0) for s in strings_data])
+            is_empty=excluded.is_empty,
+            address=excluded.address,
+            original_zh=excluded.original_zh
+    """, [
+        (file_id, s['id'], s['original'], 1 if s['original'] == '' else 0,
+         s.get('address'), s.get('original_zh'))
+        for s in strings_data
+    ])
 
     _update_translated_count(conn, file_id)
     return file_id
+
+
+def upsert_gecv_file(filename, filepath, file_kind, strings_data, conn=None):
+    """Thin wrapper over upsert_file() for GECV_STR/GECV_TITLE imports:
+    `strings_data` entries carry 'original' (Chinese text from the mod,
+    stored as original_zh) with 'original' left blank until the harvester
+    resolves the English text for that address (see apply_harvested_originals).
+    `file_kind` is 'gecv_str' or 'gecv_title'."""
+    prepared = [
+        {'id': s['id'], 'original': '', 'address': s.get('address'), 'original_zh': s['original']}
+        for s in strings_data
+    ]
+    return upsert_file(
+        filename, filepath, name_field=file_kind, encoding='UTF-8',
+        string_count=len(prepared), strings_data=prepared,
+        is_translatable=True, file_kind=file_kind, conn=conn,
+    )
+
+
+def apply_harvested_originals(file_id, address_to_text: dict):
+    """Fill in strings.original (English) for a gecv_str file from a
+    harvester checkpoint, keyed by address. Never overwrites an original
+    that's already set — protects manual corrections and repeated imports
+    from clobbering each other."""
+    updated = 0
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT string_index, address FROM strings WHERE file_id=? AND address IS NOT NULL",
+            (file_id,)
+        ).fetchall()
+        for row in rows:
+            text = address_to_text.get(row['address'])
+            if not text:
+                continue
+            # Memory holds real newline bytes; the on-disk GECV_STR.bin
+            # format (like .tr2) uses a literal '<br>' marker instead —
+            # the Chinese mod's own file follows this convention, and
+            # GECV_STR.dll's line-based parser needs the file's line
+            # structure to stay one address per physical line.
+            text = text.replace('\r\n', '<br>').replace('\n', '<br>')
+            cur = conn.execute("""
+                UPDATE strings SET original=?, is_empty=0
+                WHERE file_id=? AND string_index=? AND (original IS NULL OR original='')
+            """, (text, file_id, row['string_index']))
+            updated += cur.rowcount
+    return updated
 
 
 def _update_translated_count(conn, file_id):
@@ -101,13 +184,16 @@ def _update_translated_count(conn, file_id):
     conn.execute("UPDATE files SET translated_count=? WHERE id=?", (count, file_id))
 
 
-def get_files(page=1, per_page=100, search='', only_untranslated=False, only_translatable=True):
+def get_files(page=1, per_page=100, search='', only_untranslated=False, only_translatable=True, file_kind=None):
     offset = (page - 1) * per_page
     conditions = []
     params = []
 
     if only_translatable:
         conditions.append("is_translatable=1")
+    if file_kind:
+        conditions.append("file_kind=?")
+        params.append(file_kind)
     if search:
         conditions.append("(filename LIKE ? OR name_field LIKE ?)")
         params.extend([f'%{search}%', f'%{search}%'])
@@ -159,13 +245,140 @@ def search_strings(query, page=1, per_page=50, only_translatable=True):
     return [dict(r) for r in rows], total
 
 
-def update_translation(file_id, string_index, translated):
+def update_translation(file_id, string_index, translated, propagate=True):
+    """Save one translation. By default the same text is applied to every
+    other string sharing the identical original — the corpus repeats itself
+    about 2.5x, so propagating is what makes ~175k strings tractable."""
     with get_conn() as conn:
+        row = conn.execute(
+            "SELECT original FROM strings WHERE file_id=? AND string_index=?",
+            (file_id, string_index)
+        ).fetchone()
         conn.execute("""
-            UPDATE strings SET translated=?, updated_at=datetime('now')
+            UPDATE strings SET translated=?, updated_at=datetime('now'), origin='human'
             WHERE file_id=? AND string_index=?
         """, (translated, file_id, string_index))
         _update_translated_count(conn, file_id)
+
+        if propagate and row and row['original']:
+            propagated = _propagate(conn, row['original'], translated, origin='human')
+            return propagated
+    return 0
+
+
+def _propagate(conn, original, translated, origin='human', overwrite=False):
+    """Fill in every other occurrence of `original`. Without `overwrite` an
+    existing translation is left alone, so a bulk machine pass can never
+    clobber text a human already fixed."""
+    guard = "" if overwrite else " AND (translated IS NULL OR translated='')"
+    cur = conn.execute(f"""
+        UPDATE strings SET translated=?, origin=?
+        WHERE original=? AND original!=''{guard}
+    """, (translated, origin, original))
+    affected = cur.rowcount
+    if affected:
+        for r in conn.execute(
+            "SELECT DISTINCT file_id FROM strings WHERE original=? AND original!=''", (original,)
+        ).fetchall():
+            _update_translated_count(conn, r['file_id'])
+    return affected
+
+
+def propagate_translation(original, translated, origin='human', overwrite=False):
+    with get_conn() as conn:
+        return _propagate(conn, original, translated, origin=origin, overwrite=overwrite)
+
+
+def get_untranslated_originals(limit=None, min_len=1, file_id=None):
+    """Distinct originals still lacking a translation, longest first so a
+    capped machine-translation run spends its budget on real prose rather
+    than on one-word labels.
+
+    With `file_id`, only that file's strings are considered — translating one
+    open file at a time keeps each run small enough to review before spending
+    more of the monthly quota. Occurrence counts still span the whole corpus,
+    because a translation propagates everywhere the same original appears.
+    """
+    sql = """
+        SELECT s.original,
+               (SELECT COUNT(*) FROM strings s2 WHERE s2.original = s.original) AS occurrences,
+               LENGTH(s.original) AS len
+        FROM strings s JOIN files f ON f.id = s.file_id
+        WHERE f.is_translatable=1 AND s.is_empty=0
+          AND s.original != '' AND LENGTH(s.original) >= ?
+          AND (s.translated IS NULL OR s.translated = '')
+    """
+    params = [min_len]
+    if file_id:
+        sql += " AND s.file_id = ?"
+        params.append(file_id)
+    sql += " GROUP BY s.original ORDER BY len DESC"
+    if limit:
+        sql += " LIMIT ?"
+        params.append(limit)
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def record_mt_usage(chars, strings=1):
+    """Add to this month's machine-translation tally.
+
+    DeepL's own /usage endpoint is the authority, but it only answers when the
+    network does and it resets on their billing cycle. Keeping a local monthly
+    tally means the UI can always show how much of the free allowance this
+    project has spent, and it survives losing the key or going offline.
+    """
+    month = _current_month()
+    with get_conn() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS mt_usage (
+                month   TEXT PRIMARY KEY,
+                chars   INTEGER NOT NULL DEFAULT 0,
+                strings INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        conn.execute("""
+            INSERT INTO mt_usage (month, chars, strings) VALUES (?, ?, ?)
+            ON CONFLICT(month) DO UPDATE SET
+                chars = chars + excluded.chars,
+                strings = strings + excluded.strings
+        """, (month, chars, strings))
+
+
+def get_mt_usage(month=None):
+    month = month or _current_month()
+    with get_conn() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS mt_usage (
+                month   TEXT PRIMARY KEY,
+                chars   INTEGER NOT NULL DEFAULT 0,
+                strings INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        row = conn.execute("SELECT chars, strings FROM mt_usage WHERE month=?", (month,)).fetchone()
+        history = [dict(r) for r in conn.execute(
+            "SELECT month, chars, strings FROM mt_usage ORDER BY month DESC LIMIT 6").fetchall()]
+    return {
+        'month': month,
+        'chars': row['chars'] if row else 0,
+        'strings': row['strings'] if row else 0,
+        'history': history,
+    }
+
+
+def _current_month():
+    from datetime import datetime
+    return datetime.now().strftime('%Y-%m')
+
+
+def apply_translations_bulk(pairs, origin='mt', overwrite=False):
+    """Apply many (original, translated) pairs in one transaction."""
+    applied = 0
+    with get_conn() as conn:
+        for original, translated in pairs:
+            if translated:
+                applied += _propagate(conn, original, translated, origin=origin, overwrite=overwrite)
+    return applied
 
 
 def get_stats():

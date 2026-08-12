@@ -82,6 +82,11 @@
   .string-row { border-bottom: 1px solid var(--border); display: grid; grid-template-columns: 36px 1fr 1fr; }
   .string-row:hover { background: rgba(108,99,255,0.04); }
   .string-row.translated { background: rgba(74,222,128,0.03); }
+  /* Machine translation that nobody has reviewed yet — editing the field
+     flips it to 'human' server-side, so the marker disappears on save. */
+  .string-row.mt-row { background: rgba(250,204,21,0.05); }
+  .string-row.mt-row .str-original { border-left: 3px solid var(--yellow); }
+  .mt-tag { display:inline-block; margin-top:4px; padding:0 4px; border-radius:3px; background:#713f12; color:var(--yellow); font-size:0.6rem; font-weight:700; }
   .str-idx { color: var(--text-dim); font-size: 0.72rem; font-family: monospace; padding: 10px 8px; text-align: right; border-right: 1px solid var(--border); display: flex; align-items: flex-start; padding-top: 12px; }
   .str-original, .str-translated { padding: 8px 12px; }
   .str-original { border-right: 1px solid var(--border); }
@@ -131,20 +136,30 @@
       <circle class="fg" id="progressRing" cx="18" cy="18" r="15.9" stroke-dasharray="100 100" stroke-dashoffset="100"/>
     </svg>
   </div>
-  <button class="btn" onclick="openImportModal()">📂 Importar pasta</button>
-  <button class="btn btn-success" onclick="openExportModal()">💾 Exportar</button>
-  <button class="btn" onclick="openQpckExtractModal()">📦 Extrair de .qpck</button>
-  <button class="btn btn-success" onclick="openQpckBuildModal()">🛠️ Recompilar .qpck</button>
+  <button class="btn" onclick="openPresExtractModal()">🎮 Extrair do bin.qpck</button>
+  <button class="btn" onclick="openMtModal()">🌐 Traduzir automaticamente</button>
+  <button class="btn btn-success" onclick="openPresApplyModal()">🚀 Aplicar no jogo</button>
+  <details style="position:relative">
+    <summary class="btn" style="list-style:none">⋯ Outros</summary>
+    <div style="position:absolute; right:0; top:110%; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:8px; display:flex; flex-direction:column; gap:6px; z-index:50; white-space:nowrap">
+      <button class="btn" onclick="openGecvImportModal()">📝 Importar GECV_STR/TITLE</button>
+      <button class="btn" onclick="openPackageModal()">🎁 Montar pacote final</button>
+      <button class="btn" onclick="openImportModal()">📂 Importar pasta .tr2</button>
+      <button class="btn" onclick="openExportModal()">💾 Exportar .tr2</button>
+      <button class="btn" onclick="openQpckExtractModal()">📦 Extrair de .qpck</button>
+      <button class="btn" onclick="openQpckBuildModal()">🛠️ Recompilar .qpck</button>
+    </div>
+  </details>
 </header>
 
 <div class="layout">
   <!-- Sidebar -->
   <div class="sidebar">
     <div class="sidebar-toolbar">
-      <input type="text" id="searchInput" placeholder="Buscar arquivo..." oninput="debounceSearch()">
+      <input type="text" id="searchInput" placeholder="Buscar palavra ou frase no texto..." oninput="debounceSearch()">
       <div class="row-btns">
-        <button class="btn active" id="btnModeName" onclick="setSearchMode('name')" title="Buscar pelo nome do arquivo">Nome</button>
-        <button class="btn" id="btnModeContent" onclick="setSearchMode('content')" title="Buscar palavras/frases dentro dos textos">Conteúdo</button>
+        <button class="btn" id="btnModeName" onclick="setSearchMode('name')" title="Buscar pelo nome do arquivo">Nome</button>
+        <button class="btn active" id="btnModeContent" onclick="setSearchMode('content')" title="Buscar palavras/frases dentro dos textos">Conteúdo</button>
       </div>
       <div class="row-btns">
         <button class="btn" id="btnAll" onclick="setFilter('all')" title="Todos os arquivos">Todos</button>
@@ -166,6 +181,8 @@
     <div style="display:none; flex-direction:column; height:100%; overflow:hidden;" id="editorArea">
       <div class="editor-header">
         <h2 id="editorTitle">—</h2>
+        <span id="fileMtCost" style="font-size:0.75rem; color:var(--text-dim); white-space:nowrap"></span>
+        <button class="btn" id="btnMtFile" onclick="openMtModal(currentFileId)" title="Traduzir automaticamente só este arquivo">🌐 Traduzir este arquivo</button>
         <button class="btn" onclick="exportCurrentFile()" title="Baixar .tr2 traduzido">⬇ Exportar este arquivo</button>
       </div>
       <div class="string-list" id="stringList"></div>
@@ -306,12 +323,187 @@
   </div>
 </div>
 
+<!-- Pres Extract Modal -->
+<div class="modal-overlay hidden" id="presExtractModal">
+  <div class="modal">
+    <h3>🎮 Extrair textos do bin.qpck</h3>
+    <p style="font-size:0.82rem; color:var(--text-dim)">
+      É <strong>daqui</strong> que o jogo lê o texto: tabelas <code>.tr2</code> em
+      <code>data/Locale/exported/en/</code>, comprimidas dentro de containers <code>.pres</code>
+      no <code>bin.qpck</code>. Extrai um arquivo por tabela (~2.200) e importa tudo para o banco
+      automaticamente. Leva menos de um minuto.
+    </p>
+    <label style="font-size:0.78rem; color:var(--text-dim)">Caminho do bin.qpck</label>
+    <div style="display:flex; gap:8px;">
+      <input type="text" id="presQpckPath" placeholder="C:\...\GOD EATER RESURRECTION\bin.qpck" style="flex:1">
+      <button class="btn" onclick="browseInto('presQpckPath', 'bin-qpck-open')">Escolher...</button>
+    </div>
+    <label style="font-size:0.78rem; color:var(--text-dim)">Pasta de trabalho (guarde-a: é usada também para aplicar)</label>
+    <div style="display:flex; gap:8px;">
+      <input type="text" id="presOutDir" placeholder="C:\...\locale_en" style="flex:1">
+      <button class="btn" onclick="browseInto('presOutDir', 'folder')">Escolher...</button>
+    </div>
+
+    <div id="presExtractProgress" class="progress-section" style="display:none">
+      <div class="progress-bar-wrap"><div class="progress-bar-fill" id="presExtractBar" style="width:0%"></div></div>
+      <div class="progress-text" id="presExtractText">0 / 0</div>
+      <div class="error-list" id="presExtractErrors"></div>
+    </div>
+    <div class="row">
+      <button class="btn" onclick="closeModal('presExtractModal')">Fechar</button>
+      <button class="btn btn-success" id="btnStartPresExtract" onclick="startPresExtract()">Extrair e importar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Pres Apply Modal -->
+<div class="modal-overlay hidden" id="presApplyModal">
+  <div class="modal">
+    <h3>🚀 Aplicar traduções no jogo</h3>
+    <p style="font-size:0.82rem; color:var(--text-dim)">
+      Grava as traduções salvas de volta no <code>bin.qpck</code> da instalação. Só os arquivos
+      com tradução são reescritos; um manifesto de reversão (<code>undo_bin.json</code>) é
+      gravado na pasta de trabalho. <strong>Feche o jogo antes.</strong>
+    </p>
+    <label style="font-size:0.78rem; color:var(--text-dim)">Caminho do bin.qpck</label>
+    <div style="display:flex; gap:8px;">
+      <input type="text" id="applyQpckPath" placeholder="C:\...\GOD EATER RESURRECTION\bin.qpck" style="flex:1">
+      <button class="btn" onclick="browseInto('applyQpckPath', 'bin-qpck-open')">Escolher...</button>
+    </div>
+    <label style="font-size:0.78rem; color:var(--text-dim)">Pasta de trabalho (a mesma da extração)</label>
+    <div style="display:flex; gap:8px;">
+      <input type="text" id="applyOutDir" placeholder="C:\...\locale_en" style="flex:1">
+      <button class="btn" onclick="browseInto('applyOutDir', 'folder')">Escolher...</button>
+    </div>
+
+    <div id="presApplyProgress" class="progress-section" style="display:none">
+      <div class="progress-bar-wrap"><div class="progress-bar-fill" id="presApplyBar" style="width:0%"></div></div>
+      <div class="progress-text" id="presApplyText">0 / 0</div>
+      <div class="error-list" id="presApplyErrors"></div>
+    </div>
+    <div class="row">
+      <button class="btn" onclick="closeModal('presApplyModal')">Fechar</button>
+      <button class="btn btn-success" id="btnStartPresApply" onclick="startPresApply()">Aplicar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Machine Translation Modal -->
+<div class="modal-overlay hidden" id="mtModal">
+  <div class="modal">
+    <h3>🌐 Tradução automática (DeepL)</h3>
+    <p style="font-size:0.82rem; color:var(--text-dim)">
+      Traduz as strings ainda pendentes, das mais longas para as mais curtas, e propaga cada
+      resultado para todas as ocorrências idênticas. Identificadores (<code>AREA0</code>,
+      <code>COCOONMAIDEN_FALLEN_FIRE</code>) nunca são enviados. Tags <code>&lt;br&gt;</code> e
+      marcadores como <code>%d</code> são preservados.
+    </p>
+    <div id="mtScope" style="font-size:0.85rem; padding:8px 10px; border-radius:var(--radius); background:var(--surface2); border:1px solid var(--border)"></div>
+    <div id="mtUsage" style="font-size:0.8rem; color:var(--text-dim)">Consultando cota...</div>
+    <div class="progress-bar-wrap" style="height:6px"><div class="progress-bar-fill" id="mtQuotaBar" style="width:0%"></div></div>
+    <div style="display:flex; gap:8px; align-items:center">
+      <label style="font-size:0.78rem; color:var(--text-dim); flex:1">Limite de strings (vazio = todas)
+        <input type="text" id="mtLimit" placeholder="ex.: 20 para um teste" style="margin-top:4px">
+      </label>
+      <label style="font-size:0.78rem; color:var(--text-dim); flex:1">Teto de caracteres
+        <input type="text" id="mtChars" placeholder="vazio = cota disponível" style="margin-top:4px">
+      </label>
+    </div>
+    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-dim)">
+      <input type="checkbox" id="mtDryRun"> Simulação (não chama a API, só contabiliza)
+    </label>
+
+    <div id="mtProgress" class="progress-section" style="display:none">
+      <div class="progress-bar-wrap"><div class="progress-bar-fill" id="mtBar" style="width:0%"></div></div>
+      <div class="progress-text" id="mtText">0 / 0</div>
+      <div class="error-list" id="mtErrors"></div>
+    </div>
+    <div class="row">
+      <button class="btn" onclick="closeModal('mtModal')">Fechar</button>
+      <button class="btn btn-success" id="btnStartMt" onclick="startMt()">Traduzir</button>
+    </div>
+  </div>
+</div>
+
+<!-- GECV Import Modal -->
+<div class="modal-overlay hidden" id="gecvImportModal">
+  <div class="modal">
+    <h3>📝 Importar GECV_STR.bin / GECV_TITLE.bin</h3>
+    <p style="font-size:0.82rem; color:var(--text-dim)">
+      É isto (não o <code>.qpck</code>) que o jogo lê em tempo real — via o proxy <code>dinput8.dll</code>
+      do mod chinês. O texto chinês fica guardado como referência; o original em inglês precisa ser
+      preenchido separadamente com o <code>gecv_harvester.py</code> (rode
+      <code>python3 gecv_harvester.py GECV_STR.bin checkpoint.json</code> com o jogo em inglês, sem mod,
+      aberto) e importado abaixo.
+    </p>
+    <label style="font-size:0.78rem; color:var(--text-dim)">GECV_STR.bin (opcional)</label>
+    <div style="display:flex; gap:8px;">
+      <input type="text" id="gecvStrPath" placeholder="C:\...\CE_DATA\GE1\GECV_STR.bin" style="flex:1">
+      <button class="btn" onclick="browseInto('gecvStrPath', 'gecv-str-open')">Escolher...</button>
+    </div>
+    <label style="font-size:0.78rem; color:var(--text-dim)">GECV_TITLE.bin (opcional)</label>
+    <div style="display:flex; gap:8px;">
+      <input type="text" id="gecvTitlePath" placeholder="C:\...\CE_DATA\GE1\GECV_TITLE.bin" style="flex:1">
+      <button class="btn" onclick="browseInto('gecvTitlePath', 'gecv-title-open')">Escolher...</button>
+    </div>
+    <div class="row">
+      <button class="btn" onclick="closeGecvImportModal()">Fechar</button>
+      <button class="btn btn-success" id="btnStartGecvImport" onclick="startGecvImport()">Importar</button>
+    </div>
+
+    <hr style="border-color:var(--border); width:100%">
+
+    <label style="font-size:0.78rem; color:var(--text-dim)">Checkpoint do harvester (originais em inglês)</label>
+    <div style="display:flex; gap:8px;">
+      <input type="text" id="gecvCheckpointPath" placeholder="C:\...\checkpoint.json" style="flex:1">
+      <button class="btn" onclick="browseInto('gecvCheckpointPath', 'checkpoint-open')">Escolher...</button>
+    </div>
+    <div class="row">
+      <button class="btn btn-success" id="btnStartHarvestImport" onclick="startHarvestImport()">Aplicar originais</button>
+    </div>
+    <div id="gecvImportResult" style="font-size:0.8rem; color:var(--text-dim)"></div>
+  </div>
+</div>
+
+<!-- Package Modal -->
+<div class="modal-overlay hidden" id="packageModal">
+  <div class="modal">
+    <h3>🎁 Montar pacote final</h3>
+    <p style="font-size:0.82rem; color:var(--text-dim)">
+      Monta uma pasta pronta para colar na instalação do jogo: copia <code>dinput8.dll</code> +
+      <code>CE_DATA</code> (DLLs e patches binários) da pasta do mod chinês sem alteração, e gera
+      <code>GECV_STR.bin</code>/<code>GECV_TITLE.bin</code> com as traduções PT-BR salvas
+      (traduzido → inglês original → chinês, nessa ordem de prioridade).
+    </p>
+    <label style="font-size:0.78rem; color:var(--text-dim)">Pasta do mod chinês original</label>
+    <div style="display:flex; gap:8px;">
+      <input type="text" id="packageModSource" placeholder="C:\...\Chinese Translation for GER..." style="flex:1">
+      <button class="btn" onclick="browseInto('packageModSource', 'mod-source-folder')">Escolher...</button>
+    </div>
+    <label style="font-size:0.78rem; color:var(--text-dim)">Pasta de saída</label>
+    <div style="display:flex; gap:8px;">
+      <input type="text" id="packageOutput" placeholder="C:\...\pacote_ptbr" style="flex:1">
+      <button class="btn" onclick="browseInto('packageOutput', 'folder')">Escolher...</button>
+    </div>
+
+    <div id="packageProgress" class="progress-section" style="display:none">
+      <div class="progress-bar-wrap"><div class="progress-bar-fill" id="packageBar" style="width:0%"></div></div>
+      <div class="progress-text" id="packageText">0 / 0</div>
+      <div class="error-list" id="packageErrors"></div>
+    </div>
+    <div class="row">
+      <button class="btn" onclick="closePackageModal()">Fechar</button>
+      <button class="btn btn-success" id="btnStartPackage" onclick="startPackage()">Montar</button>
+    </div>
+  </div>
+</div>
+
 <script>
 // ── State ────────────────────────────────────────────────────────────────────
 let currentPage = 1;
 const PER_PAGE = 150;
 let filterMode = 'all';
-let searchMode = 'name';
+let searchMode = 'content';
 let searchTerm = '';
 let searchTimer = null;
 let currentFileId = null;
@@ -533,6 +725,7 @@ async function openFile(fileId, jumpToIndex) {
     `${data.file.filename}  •  ${data.file.name_field || ''}  •  ${data.strings.length} strings`;
 
   renderStrings(data.strings, data.file);
+  updateFileMtCost(fileId);
 
   if (jumpToIndex !== undefined) {
     const row = document.getElementById(`row-${jumpToIndex}`);
@@ -546,14 +739,23 @@ async function openFile(fileId, jumpToIndex) {
 
 function renderStrings(strings, fileInfo) {
   const list = document.getElementById('stringList');
+  const showGecvMeta = fileInfo.file_kind && fileInfo.file_kind !== 'tr2';
 
   list.innerHTML = strings.map((s, idx) => {
     const originalHtml = escapeHtml(s.original || '').replace(/(&lt;br&gt;|&lt;\/?b&gt;|&lt;\/?i&gt;)/gi,
       m => `<span class="tag">${m}</span>`);
-    const isEmpty = s.original === '';
-    return `<div class="string-row${s.translated ? ' translated' : ''}${isEmpty ? ' empty-row' : ''}" id="row-${s.string_index}">
-      <div class="str-idx">${s.string_index}</div>
-      <div class="str-original"><p>${isEmpty ? '<em>(string vazia)</em>' : originalHtml}</p></div>
+    const isEmpty = s.original === '' && !showGecvMeta;
+    const pendingOriginal = showGecvMeta && !s.original;
+    const gecvMeta = showGecvMeta ? `<div class="file-meta" style="margin-bottom:4px">
+        ${s.address ? `<span class="pill pill-empty">endereço ${escapeHtml(s.address)}</span>` : ''}
+        ${pendingOriginal && s.original_zh ? '<span class="pill pill-partial">inglês ainda não resolvido — use a ref. em chinês</span>' : ''}
+      </div>` : '';
+    const zhRef = showGecvMeta && s.original_zh
+      ? `<p style="margin-top:6px; color:var(--accent2); font-size:0.75rem">ref. chinês: ${escapeHtml(s.original_zh)}</p>` : '';
+    const needsReview = s.origin === 'mt';
+    return `<div class="string-row${s.translated ? ' translated' : ''}${isEmpty ? ' empty-row' : ''}${needsReview ? ' mt-row' : ''}" id="row-${s.string_index}">
+      <div class="str-idx">${s.string_index}${needsReview ? '<br><span class="mt-tag" title="Tradução automática ainda não revisada">MT</span>' : ''}</div>
+      <div class="str-original">${gecvMeta}<p>${isEmpty ? '<em>(sem original em inglês)</em>' : (pendingOriginal ? '<em>(inglês pendente — veja a ref. em chinês)</em>' : originalHtml)}</p>${zhRef}</div>
       <div class="str-translated">
         <textarea
           id="ta-${s.string_index}"
@@ -982,6 +1184,326 @@ async function pollQpckBuild() {
     clearInterval(qpckBuildPollTimer);
     document.getElementById('qpckBuildText').textContent =
       `Concluído${s.errors.length ? ` — ${s.errors.length} erro(s)` : ''}`;
+  }
+}
+
+// ── bin.qpck / .pres ───────────────────────────────────────────────────────────
+let presPollTimer = null;
+let mtPollTimer = null;
+
+function closeModal(id) {
+  if (presPollTimer) { clearInterval(presPollTimer); presPollTimer = null; }
+  if (mtPollTimer) { clearInterval(mtPollTimer); mtPollTimer = null; }
+  document.getElementById(id).classList.add('hidden');
+  loadFiles();
+  loadStats();
+}
+
+function openPresExtractModal() {
+  document.getElementById('presExtractModal').classList.remove('hidden');
+  document.getElementById('presExtractProgress').style.display = 'none';
+  document.getElementById('btnStartPresExtract').disabled = false;
+  document.getElementById('presExtractErrors').textContent = '';
+}
+
+async function startPresExtract() {
+  const qpck_path = document.getElementById('presQpckPath').value.trim();
+  const output_dir = document.getElementById('presOutDir').value.trim();
+  if (!qpck_path || !output_dir) { alert('Informe o bin.qpck e a pasta de trabalho'); return; }
+
+  document.getElementById('btnStartPresExtract').disabled = true;
+  document.getElementById('presExtractProgress').style.display = 'flex';
+
+  const r = await fetch('/api/pres/extract', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ qpck_path, output_dir }),
+  }).then(r => r.json());
+  if (r.error) { alert(r.error); document.getElementById('btnStartPresExtract').disabled = false; return; }
+
+  presPollTimer = setInterval(() => pollPres('presExtract', 'btnStartPresExtract'), 400);
+}
+
+function openPresApplyModal() {
+  document.getElementById('presApplyModal').classList.remove('hidden');
+  document.getElementById('presApplyProgress').style.display = 'none';
+  document.getElementById('btnStartPresApply').disabled = false;
+  document.getElementById('presApplyErrors').textContent = '';
+  // reaproveita os caminhos já digitados na extração
+  const q = document.getElementById('presQpckPath').value.trim();
+  const o = document.getElementById('presOutDir').value.trim();
+  if (q && !document.getElementById('applyQpckPath').value) document.getElementById('applyQpckPath').value = q;
+  if (o && !document.getElementById('applyOutDir').value) document.getElementById('applyOutDir').value = o;
+}
+
+async function startPresApply() {
+  const qpck_path = document.getElementById('applyQpckPath').value.trim();
+  const folder = document.getElementById('applyOutDir').value.trim();
+  if (!qpck_path || !folder) { alert('Informe o bin.qpck e a pasta de trabalho'); return; }
+
+  document.getElementById('btnStartPresApply').disabled = true;
+  document.getElementById('presApplyProgress').style.display = 'flex';
+
+  const r = await fetch('/api/pres/apply', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ qpck_path, folder }),
+  }).then(r => r.json());
+  if (r.error) { alert(r.error); document.getElementById('btnStartPresApply').disabled = false; return; }
+
+  presPollTimer = setInterval(() => pollPres('presApply', 'btnStartPresApply'), 400);
+}
+
+async function pollPres(prefix, btnId) {
+  const s = await fetch('/api/pres/status').then(r => r.json());
+  const pct = s.total > 0 ? (s.done / s.total * 100).toFixed(1) : 0;
+  document.getElementById(prefix + 'Bar').style.width = pct + '%';
+  document.getElementById(prefix + 'Text').textContent =
+    `${s.phase || '...'}: ${s.done.toLocaleString()} / ${s.total.toLocaleString()}`;
+  if (s.errors && s.errors.length) {
+    document.getElementById(prefix + 'Errors').textContent = s.errors.slice(-5).join('\n');
+  }
+  if (!s.running) {
+    clearInterval(presPollTimer); presPollTimer = null;
+    document.getElementById(btnId).disabled = false;
+    const r = s.result || {};
+    let msg = 'Concluído';
+    if (r.unique_files !== undefined) msg = `Extraídos ${r.unique_files} arquivo(s) (${r.occurrences} ocorrências)`;
+    if (r.imported !== undefined) msg = `Importados ${r.imported} arquivo(s)`;
+    if (r.containers !== undefined) msg = r.message || `Aplicado em ${r.containers} container(es)`;
+    document.getElementById(prefix + 'Text').textContent = msg;
+    loadFiles(); loadStats();
+  }
+}
+
+// ── Tradução automática ────────────────────────────────────────────────────────
+let mtScopeFileId = null;
+
+async function updateFileMtCost(fileId) {
+  const el = document.getElementById('fileMtCost');
+  const btn = document.getElementById('btnMtFile');
+  if (!el) return;
+  try {
+    const p = await fetch(`/api/mt/pending?file_id=${fileId}`).then(r => r.json());
+    if (p.strings > 0) {
+      el.textContent = `${p.strings} pendente(s) • ${p.chars.toLocaleString()} chars`;
+      if (btn) btn.disabled = false;
+    } else {
+      el.textContent = 'sem pendências';
+      if (btn) btn.disabled = true;
+    }
+  } catch (e) { el.textContent = ''; }
+}
+
+async function openMtModal(fileId) {
+  mtScopeFileId = fileId || null;
+  document.getElementById('mtModal').classList.remove('hidden');
+  document.getElementById('mtProgress').style.display = 'none';
+  document.getElementById('btnStartMt').disabled = false;
+  document.getElementById('mtErrors').textContent = '';
+  await refreshMtInfo();
+}
+
+// Só atualiza escopo e cota. Mantido separado de openMtModal porque chamar a
+// abertura no fim de uma execução apagava a mensagem de erro que acabara de
+// ser exibida — o usuário via o botão não fazer "nada".
+async function refreshMtInfo() {
+  const scopeEl = document.getElementById('mtScope');
+  const q = mtScopeFileId ? `?file_id=${mtScopeFileId}` : '';
+  const p = await fetch('/api/mt/pending' + q).then(r => r.json());
+  const nome = mtScopeFileId && currentFileInfo ? currentFileInfo.filename : null;
+  scopeEl.innerHTML = mtScopeFileId
+    ? `📄 <strong>Somente este arquivo</strong><br><span style="color:var(--text-dim); font-family:monospace; font-size:0.76rem">${escapeHtml(nome || '')}</span>`
+      + `<br>Pendentes: <strong>${p.strings.toLocaleString()}</strong> strings • <strong>${p.chars.toLocaleString()}</strong> caracteres`
+      + (p.skipped ? ` <span style="color:var(--text-dim)">(${p.skipped} identificadores serão pulados)</span>` : '')
+    : `🌍 <strong>Corpus inteiro</strong><br>Pendentes: <strong>${p.strings.toLocaleString()}</strong> strings • <strong>${p.chars.toLocaleString()}</strong> caracteres`
+      + (p.skipped ? ` <span style="color:var(--text-dim)">(${p.skipped} identificadores serão pulados)</span>` : '');
+
+  const u = await fetch('/api/mt/usage').then(r => r.json());
+  const el = document.getElementById('mtUsage');
+  const bar = document.getElementById('mtQuotaBar');
+  const local = u.local || { chars: 0, strings: 0, month: '' };
+
+  const btn = document.getElementById('btnStartMt');
+  if (!u.configured) {
+    // Sem chave não há o que traduzir: desabilitar deixa isso claro na hora,
+    // em vez de o clique falhar silenciosamente.
+    el.innerHTML = '<span style="color:var(--yellow)">⚠ <strong>Chave do DeepL não configurada.</strong></span><br>'
+      + 'No terminal: <code>setx DEEPL_API_KEY "sua-chave"</code>, feche o terminal, abra outro e '
+      + 'reinicie o <code>app.py</code>. A chave é lida do ambiente e nunca é gravada.<br>'
+      + `Traduzido por esta ferramenta em ${local.month}: <strong>${local.chars.toLocaleString()}</strong> caracteres `
+      + `(${local.strings.toLocaleString()} strings)`;
+    bar.style.width = '0%';
+    if (btn) { btn.disabled = true; btn.title = 'Configure DEEPL_API_KEY primeiro'; }
+    return;
+  }
+  if (btn) { btn.disabled = false; btn.title = ''; }
+  if (u.error) {
+    el.textContent = 'Erro ao consultar a cota: ' + u.error;
+  } else {
+    const pct = u.limit ? (u.used / u.limit * 100) : 0;
+    bar.style.width = Math.min(pct, 100).toFixed(1) + '%';
+    bar.style.background = pct > 90 ? 'var(--red)' : pct > 70 ? 'var(--yellow)' : 'var(--green)';
+    el.innerHTML = `Cota DeepL: <strong>${u.used.toLocaleString()}</strong> / ${u.limit.toLocaleString()} `
+      + `(${pct.toFixed(1)}%) — restam <strong>${u.remaining.toLocaleString()}</strong> caracteres<br>`
+      + `Traduzido por esta ferramenta em ${local.month}: <strong>${local.chars.toLocaleString()}</strong> caracteres `
+      + `(${local.strings.toLocaleString()} strings)`;
+  }
+}
+
+async function startMt() {
+  const limit = parseInt(document.getElementById('mtLimit').value, 10);
+  const chars = parseInt(document.getElementById('mtChars').value, 10);
+  const dry_run = document.getElementById('mtDryRun').checked;
+
+  document.getElementById('btnStartMt').disabled = true;
+  document.getElementById('mtProgress').style.display = 'flex';
+
+  const r = await fetch('/api/mt/run', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ limit: isNaN(limit) ? null : limit,
+                           chars: isNaN(chars) ? null : chars, dry_run,
+                           file_id: mtScopeFileId }),
+  }).then(r => r.json());
+  if (r.error) { alert(r.error); document.getElementById('btnStartMt').disabled = false; return; }
+
+  mtPollTimer = setInterval(pollMt, 500);
+}
+
+async function pollMt() {
+  const s = await fetch('/api/mt/status').then(r => r.json());
+  const pct = s.total > 0 ? (s.done / s.total * 100).toFixed(1) : 0;
+  document.getElementById('mtBar').style.width = pct + '%';
+  document.getElementById('mtText').textContent =
+    `${s.done.toLocaleString()} / ${s.total.toLocaleString()} strings`;
+  if (s.errors && s.errors.length) {
+    document.getElementById('mtErrors').textContent = s.errors.slice(-3).join('\n');
+  }
+  if (!s.running) {
+    clearInterval(mtPollTimer); mtPollTimer = null;
+    document.getElementById('btnStartMt').disabled = false;
+    const r = s.result;
+    if (r) {
+      document.getElementById('mtText').textContent =
+        `Enviadas ${r.sent.toLocaleString()} strings (${r.chars.toLocaleString()} chars) • ` +
+        `${r.applied.toLocaleString()} ocorrências preenchidas` +
+        (r.stopped_on_quota ? ' • PAROU na cota' : '');
+    }
+    if (s.errors && s.errors.length) {
+      // deixa o erro visível: sem isso o botão parecia não fazer nada
+      document.getElementById('mtText').textContent = 'Falhou — veja o erro abaixo';
+      document.getElementById('mtProgress').style.display = 'flex';
+    }
+    loadFiles(); loadStats();
+    // reabre o arquivo para as traduções aparecerem já marcadas como MT
+    if (currentFileId) openFile(currentFileId);
+    refreshMtInfo();   // atualiza cota e pendências, preservando o erro exibido
+  }
+}
+
+// ── GECV Import Modal ──────────────────────────────────────────────────────────
+function openGecvImportModal() {
+  document.getElementById('gecvImportModal').classList.remove('hidden');
+  document.getElementById('btnStartGecvImport').disabled = false;
+  document.getElementById('gecvStrPath').value = '';
+  document.getElementById('gecvTitlePath').value = '';
+  document.getElementById('gecvCheckpointPath').value = '';
+  document.getElementById('gecvImportResult').textContent = '';
+}
+function closeGecvImportModal() {
+  document.getElementById('gecvImportModal').classList.add('hidden');
+  loadFiles();
+  loadStats();
+}
+
+async function startGecvImport() {
+  const str_path = document.getElementById('gecvStrPath').value.trim();
+  const title_path = document.getElementById('gecvTitlePath').value.trim();
+  if (!str_path && !title_path) {
+    alert('Informe ao menos um dos dois caminhos');
+    return;
+  }
+  document.getElementById('btnStartGecvImport').disabled = true;
+  const r = await fetch('/api/gecv/import', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ str_path, title_path }),
+  }).then(r => r.json());
+  document.getElementById('btnStartGecvImport').disabled = false;
+
+  if (r.error) { alert(r.error); return; }
+  document.getElementById('gecvImportResult').textContent =
+    r.imported.map(i => `${i.kind}: ${i.count} string(s)`).join(' • ');
+  loadFiles();
+  loadStats();
+}
+
+async function startHarvestImport() {
+  const checkpoint_path = document.getElementById('gecvCheckpointPath').value.trim();
+  if (!checkpoint_path) {
+    alert('Informe o caminho do checkpoint.json gerado pelo gecv_harvester.py');
+    return;
+  }
+  document.getElementById('btnStartHarvestImport').disabled = true;
+  const r = await fetch('/api/gecv/harvest-import', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ checkpoint_path }),
+  }).then(r => r.json());
+  document.getElementById('btnStartHarvestImport').disabled = false;
+
+  if (r.error) { alert(r.error); return; }
+  document.getElementById('gecvImportResult').textContent = `${r.updated} original(is) em inglês aplicado(s)`;
+  if (currentFileId) openFile(currentFileId);
+}
+
+// ── Package Modal ──────────────────────────────────────────────────────────────
+let packagePollTimer = null;
+
+function openPackageModal() {
+  document.getElementById('packageModal').classList.remove('hidden');
+  document.getElementById('packageProgress').style.display = 'none';
+  document.getElementById('btnStartPackage').disabled = false;
+  document.getElementById('packageErrors').textContent = '';
+}
+function closePackageModal() {
+  if (packagePollTimer) clearInterval(packagePollTimer);
+  document.getElementById('packageModal').classList.add('hidden');
+}
+
+async function startPackage() {
+  const mod_source_dir = document.getElementById('packageModSource').value.trim();
+  const output_dir = document.getElementById('packageOutput').value.trim();
+  if (!mod_source_dir || !output_dir) {
+    alert('Informe a pasta do mod chinês e a pasta de saída');
+    return;
+  }
+
+  document.getElementById('btnStartPackage').disabled = true;
+  document.getElementById('packageProgress').style.display = 'flex';
+
+  const r = await fetch('/api/package', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ mod_source_dir, output_dir }),
+  }).then(r => r.json());
+
+  if (r.error) { alert(r.error); document.getElementById('btnStartPackage').disabled = false; return; }
+
+  packagePollTimer = setInterval(pollPackage, 500);
+}
+
+async function pollPackage() {
+  const s = await fetch('/api/package/status').then(r => r.json());
+  const pct = s.total > 0 ? (s.done / s.total * 100).toFixed(1) : 0;
+  document.getElementById('packageBar').style.width = pct + '%';
+  document.getElementById('packageText').textContent = `${s.done} / ${s.total} itens`;
+  if (s.errors && s.errors.length) {
+    document.getElementById('packageErrors').textContent = s.errors.join('\n');
+  }
+  if (!s.running && s.total > 0) {
+    clearInterval(packagePollTimer);
+    const warn = (s.warnings || []).length ? ` — ${s.warnings.length} aviso(s): ${s.warnings.join('; ')}` : '';
+    document.getElementById('packageText').textContent =
+      `Concluído: ${(s.copied||[]).length} copiado(s), ${(s.generated||[]).length} gerado(s)${warn}`;
   }
 }
 </script>

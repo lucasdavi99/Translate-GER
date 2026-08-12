@@ -12,6 +12,8 @@ from tr2_parser import parse_tr2
 from tr2_injector import inject_tr2
 from qpck_archive import extract_all as qpck_extract_all, build_qpck
 from lang_detect import is_english
+import gecv_str_parser
+import packager
 
 # Recovers the "NNNNNNNN_HASH" stem qpck-extract uses for filenames, even out
 # of a name that's been mangled by an upload path (e.g. secure_filename()
@@ -307,6 +309,9 @@ def api_export_file(file_id):
     if not file_info:
         return jsonify({'error': 'Arquivo não encontrado'}), 404
 
+    if file_info['file_kind'] in ('gecv_str', 'gecv_title'):
+        return _export_gecv_file(file_info)
+
     strings = db.get_file_strings(file_id)
     translated_by_index = {s['string_index']: s['translated'] for s in strings}
 
@@ -359,6 +364,166 @@ def api_export_file(file_id):
     return send_file(out_tmp, as_attachment=True, download_name=out_name, mimetype='application/octet-stream')
 
 
+def _export_gecv_file(file_info):
+    strings = db.get_file_strings(file_info['id'])
+    if file_info['file_kind'] == 'gecv_title':
+        text = strings[0]['translated'] or strings[0]['original'] or strings[0]['original_zh'] or ''
+        with tempfile.NamedTemporaryFile(suffix='.bin', delete=False) as tf:
+            out_tmp = tf.name
+        gecv_str_parser.build_gecv_title(text, out_tmp)
+        return send_file(out_tmp, as_attachment=True, download_name='GECV_TITLE.bin', mimetype='application/octet-stream')
+
+    entries = [
+        {
+            'address': s['address'],
+            'original': s['translated'] or s['original'] or s['original_zh'] or '',
+            'translated': '',
+        }
+        for s in strings
+    ]
+    with tempfile.NamedTemporaryFile(suffix='.bin', delete=False) as tf:
+        out_tmp = tf.name
+    gecv_str_parser.build_gecv_str(entries, out_tmp)
+    return send_file(out_tmp, as_attachment=True, download_name='GECV_STR.bin', mimetype='application/octet-stream')
+
+
+# ── GECV_STR.bin / GECV_TITLE.bin import ─────────────────────────────────────
+
+@app.route('/api/gecv/import', methods=['POST'])
+def api_gecv_import():
+    data = request.get_json()
+    str_path = (data.get('str_path') or '').strip()
+    title_path = (data.get('title_path') or '').strip()
+    if not str_path and not title_path:
+        return jsonify({'error': 'Informe ao menos um dos dois caminhos'}), 400
+
+    imported = []
+    try:
+        if str_path:
+            if not os.path.isfile(str_path):
+                return jsonify({'error': f'Arquivo não encontrado: {str_path}'}), 400
+            parsed = gecv_str_parser.parse_gecv_str(str_path)
+            db.upsert_gecv_file(os.path.basename(str_path), str_path, 'gecv_str', parsed['strings'])
+            imported.append({'kind': 'gecv_str', 'count': parsed['metadata']['string_count']})
+        if title_path:
+            if not os.path.isfile(title_path):
+                return jsonify({'error': f'Arquivo não encontrado: {title_path}'}), 400
+            parsed = gecv_str_parser.parse_gecv_title(title_path)
+            db.upsert_gecv_file(os.path.basename(title_path), title_path, 'gecv_title', parsed['strings'])
+            imported.append({'kind': 'gecv_title', 'count': 1})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+    return jsonify({'ok': True, 'imported': imported, 'stats': db.get_stats()})
+
+
+@app.route('/api/gecv/harvest-import', methods=['POST'])
+def api_gecv_harvest_import():
+    """Apply a gecv_harvester.py checkpoint (address -> English text) onto
+    the already-imported gecv_str file, filling in 'original' where still
+    blank."""
+    data = request.get_json()
+    checkpoint_path = (data.get('checkpoint_path') or '').strip()
+    if not checkpoint_path or not os.path.isfile(checkpoint_path):
+        return jsonify({'error': 'Checkpoint não encontrado'}), 400
+
+    files, _ = db.get_files(file_kind='gecv_str', only_translatable=False, per_page=1)
+    if not files:
+        return jsonify({'error': 'Nenhum GECV_STR.bin importado ainda — importe primeiro'}), 400
+
+    with open(checkpoint_path, encoding='utf-8') as f:
+        checkpoint = json.load(f)
+
+    updated = db.apply_harvested_originals(files[0]['id'], checkpoint)
+    return jsonify({'ok': True, 'updated': updated, 'stats': db.get_stats()})
+
+
+@app.route('/api/browse/gecv-str-open')
+def api_browse_gecv_str_open():
+    path = _native_dialog(
+        'open', title='Selecione o GECV_STR.bin',
+        filetypes=[('GECV_STR.bin', 'GECV_STR.bin'), ('Todos os arquivos', '*.*')],
+    )
+    return jsonify({'path': path})
+
+
+@app.route('/api/browse/gecv-title-open')
+def api_browse_gecv_title_open():
+    path = _native_dialog(
+        'open', title='Selecione o GECV_TITLE.bin',
+        filetypes=[('GECV_TITLE.bin', 'GECV_TITLE.bin'), ('Todos os arquivos', '*.*')],
+    )
+    return jsonify({'path': path})
+
+
+@app.route('/api/browse/mod-source-folder')
+def api_browse_mod_source_folder():
+    path = _native_dialog('dir', title='Selecione a pasta do mod chinês (dinput8.dll, CE_DATA, ...)')
+    return jsonify({'path': path})
+
+
+@app.route('/api/browse/checkpoint-open')
+def api_browse_checkpoint_open():
+    path = _native_dialog(
+        'open', title='Selecione o checkpoint do harvester',
+        filetypes=[('JSON', '*.json'), ('Todos os arquivos', '*.*')],
+    )
+    return jsonify({'path': path})
+
+
+# ── Package: assemble the final drop-in mod folder ───────────────────────────
+
+_package_state = {'running': False, 'phase': '', 'done': 0, 'total': 0, 'errors': [], 'warnings': []}
+_package_lock = threading.Lock()
+
+
+def _do_package(mod_source_dir, output_dir):
+    global _package_state
+
+    def progress_cb(done, total):
+        with _package_lock:
+            _package_state['done'] = done
+            _package_state['total'] = total
+
+    try:
+        summary = packager.build_package(mod_source_dir, output_dir, progress_cb=progress_cb)
+        with _package_lock:
+            _package_state['copied'] = summary['copied']
+            _package_state['generated'] = summary['generated']
+            _package_state['warnings'] = summary['warnings']
+    except Exception as e:
+        with _package_lock:
+            _package_state['errors'].append(str(e))
+    finally:
+        with _package_lock:
+            _package_state['running'] = False
+
+
+@app.route('/api/package', methods=['POST'])
+def api_package():
+    data = request.get_json()
+    mod_source_dir = (data.get('mod_source_dir') or '').strip()
+    output_dir = (data.get('output_dir') or '').strip()
+    if not mod_source_dir or not os.path.isdir(mod_source_dir):
+        return jsonify({'error': 'Pasta do mod inválida ou não encontrada'}), 400
+    if not output_dir:
+        return jsonify({'error': 'Pasta de saída não informada'}), 400
+    with _package_lock:
+        if _package_state['running']:
+            return jsonify({'error': 'Empacotamento já em andamento'}), 409
+        _package_state.clear()
+        _package_state.update({'running': True, 'phase': 'copying', 'done': 0, 'total': 0, 'errors': [], 'warnings': []})
+    t = threading.Thread(target=_do_package, args=(mod_source_dir, output_dir), daemon=True)
+    t.start()
+    return jsonify({'ok': True, 'message': 'Empacotamento iniciado'})
+
+
+@app.route('/api/package/status')
+def api_package_status():
+    with _package_lock:
+        return jsonify(dict(_package_state))
+
+
 # ── Batch export all translated files to a folder ────────────────────────────
 
 _export_state = {'running': False, 'done': 0, 'total': 0, 'errors': []}
@@ -367,7 +532,9 @@ _export_lock = threading.Lock()
 
 def _do_batch_export(output_folder):
     global _export_state
-    files, total = db.get_files(page=1, per_page=999999, only_untranslated=False)
+    # file_kind='tr2': gecv_str/gecv_title aren't part of the .qpck batch —
+    # they have their own export route and their own 'package' assembly step.
+    files, total = db.get_files(page=1, per_page=999999, only_untranslated=False, file_kind='tr2')
     # Only export files that have at least one translation
     to_export = [f for f in files if f['translated_count'] > 0]
 
@@ -500,7 +667,7 @@ _qpck_build_lock = threading.Lock()
 def _do_qpck_build(extraction_dir, output_qpck):
     global _qpck_build_state
 
-    files, _ = db.get_files(page=1, per_page=999999, only_untranslated=False)
+    files, _ = db.get_files(page=1, per_page=999999, only_untranslated=False, file_kind='tr2')
     to_inject = [f for f in files if f['translated_count'] > 0]
 
     with _qpck_build_lock:
@@ -596,5 +763,287 @@ def api_qpck_build_status():
         return jsonify(dict(_qpck_build_state))
 
 
+# ── bin.qpck / .pres pipeline — onde vive o texto real do jogo ───────────────
+
+_pres_state = {'running': False, 'phase': '', 'done': 0, 'total': 0, 'errors': [], 'result': None}
+_pres_lock = threading.Lock()
+
+
+def _pres_progress(phase):
+    def cb(done, total):
+        with _pres_lock:
+            _pres_state['phase'] = phase
+            _pres_state['done'] = done
+            _pres_state['total'] = total
+    return cb
+
+
+def _do_pres_extract(qpck_path, out_dir, country):
+    import pres_archive
+    try:
+        summary = pres_archive.extract_locale_tr2(
+            qpck_path, out_dir, country=country, progress_cb=_pres_progress('extraindo'))
+        with _pres_lock:
+            _pres_state['result'] = summary
+        _do_pres_import(out_dir, chain=True)
+    except Exception as e:
+        with _pres_lock:
+            _pres_state['errors'].append(str(e))
+    finally:
+        with _pres_lock:
+            _pres_state['running'] = False
+
+
+def _do_pres_import(out_dir, chain=False):
+    import pres_archive
+    if not chain:
+        with _pres_lock:
+            _pres_state.update({'running': True, 'phase': 'importando', 'done': 0,
+                                'total': 0, 'errors': [], 'result': None})
+    try:
+        manifest = pres_archive.load_manifest(out_dir)['files']
+        total = len(manifest)
+        imported = skipped = 0
+        with db.get_conn() as conn:
+            for i, (key, info) in enumerate(manifest.items()):
+                path = os.path.join(out_dir, info['file'])
+                try:
+                    parsed = parse_tr2(path)
+                except Exception:
+                    skipped += 1
+                    continue
+                meta = parsed['metadata']
+                db.upsert_file(
+                    filename=info['file'], filepath=path, name_field=meta['name_field'],
+                    encoding=meta['encoding'], string_count=meta['string_count'],
+                    strings_data=parsed['strings'], is_translatable=True,
+                    file_kind='pres_tr2', conn=conn,
+                )
+                conn.execute(
+                    "UPDATE files SET inner_path=?, source_ref=? WHERE filename=?",
+                    (info['locale_path'], json.dumps(info['occurrences']), info['file']),
+                )
+                imported += 1
+                if (i + 1) % 200 == 0:
+                    conn.commit()
+                with _pres_lock:
+                    _pres_state['phase'] = 'importando'
+                    _pres_state['done'] = i + 1
+                    _pres_state['total'] = total
+        with _pres_lock:
+            _pres_state['result'] = {'imported': imported, 'skipped': skipped}
+    except Exception as e:
+        with _pres_lock:
+            _pres_state['errors'].append(str(e))
+    finally:
+        if not chain:
+            with _pres_lock:
+                _pres_state['running'] = False
+
+
+def _do_pres_apply(qpck_path, out_dir):
+    import pres_archive
+    import tempfile as _tf
+    try:
+        manifest = pres_archive.load_manifest(out_dir)['files']
+        files, _ = db.get_files(page=1, per_page=999999, only_untranslated=False,
+                                file_kind='pres_tr2')
+        by_name = {f['filename']: f for f in files}
+
+        touched = []
+        for key, info in manifest.items():
+            finfo = by_name.get(info['file'])
+            if not finfo or not finfo['translated_count']:
+                continue
+            path = os.path.join(out_dir, info['file'])
+            strings = db.get_file_strings(finfo['id'])
+            translated_by_index = {s['string_index']: s['translated'] for s in strings}
+            orig = parse_tr2(path)
+            json_data = {
+                'metadata': orig['metadata'],
+                'strings': [{**s, 'translated': translated_by_index.get(s['id'], '')}
+                            for s in orig['strings']],
+            }
+            with _tf.NamedTemporaryFile(suffix='.json', delete=False, mode='w', encoding='utf-8') as jf:
+                json.dump(json_data, jf, ensure_ascii=False)
+                tmp = jf.name
+            inject_tr2(tmp, path, path)
+            os.unlink(tmp)
+            touched.append(key)
+
+        if not touched:
+            with _pres_lock:
+                _pres_state['result'] = {'containers': 0, 'files': 0,
+                                         'message': 'nenhuma tradução para aplicar'}
+            return
+
+        result = pres_archive.apply_locale_tr2(
+            qpck_path, out_dir, keys=touched, progress_cb=_pres_progress('aplicando'))
+        undo_path = os.path.join(out_dir, 'undo_bin.json')
+        with open(undo_path, 'w', encoding='utf-8') as f:
+            json.dump(result['undo'], f)
+        with _pres_lock:
+            _pres_state['result'] = {'files': result['files'],
+                                     'containers': result['containers'],
+                                     'undo': undo_path}
+            _pres_state['errors'].extend(result['errors'][:20])
+    except Exception as e:
+        with _pres_lock:
+            _pres_state['errors'].append(str(e))
+    finally:
+        with _pres_lock:
+            _pres_state['running'] = False
+
+
+def _start_pres(target, args):
+    with _pres_lock:
+        if _pres_state['running']:
+            return False
+        _pres_state.update({'running': True, 'phase': '', 'done': 0, 'total': 0,
+                            'errors': [], 'result': None})
+    threading.Thread(target=target, args=args, daemon=True).start()
+    return True
+
+
+@app.route('/api/pres/extract', methods=['POST'])
+def api_pres_extract():
+    data = request.get_json()
+    qpck_path = (data.get('qpck_path') or '').strip()
+    out_dir = (data.get('output_dir') or '').strip()
+    country = int(data.get('country', 0))
+    if not qpck_path or not os.path.isfile(qpck_path):
+        return jsonify({'error': 'bin.qpck inválido ou não encontrado'}), 400
+    if not out_dir:
+        return jsonify({'error': 'Pasta de saída não informada'}), 400
+    if not _start_pres(_do_pres_extract, (qpck_path, out_dir, country)):
+        return jsonify({'error': 'Operação já em andamento'}), 409
+    return jsonify({'ok': True})
+
+
+@app.route('/api/pres/import', methods=['POST'])
+def api_pres_import():
+    data = request.get_json()
+    out_dir = (data.get('folder') or '').strip()
+    if not out_dir or not os.path.isdir(out_dir):
+        return jsonify({'error': 'Pasta inválida ou não encontrada'}), 400
+    if not _start_pres(_do_pres_import, (out_dir,)):
+        return jsonify({'error': 'Operação já em andamento'}), 409
+    return jsonify({'ok': True})
+
+
+@app.route('/api/pres/apply', methods=['POST'])
+def api_pres_apply():
+    data = request.get_json()
+    qpck_path = (data.get('qpck_path') or '').strip()
+    out_dir = (data.get('folder') or '').strip()
+    if not qpck_path or not os.path.isfile(qpck_path):
+        return jsonify({'error': 'bin.qpck inválido ou não encontrado'}), 400
+    if not out_dir or not os.path.isdir(out_dir):
+        return jsonify({'error': 'Pasta de extração inválida'}), 400
+    if not _start_pres(_do_pres_apply, (qpck_path, out_dir)):
+        return jsonify({'error': 'Operação já em andamento'}), 409
+    return jsonify({'ok': True})
+
+
+@app.route('/api/pres/status')
+def api_pres_status():
+    with _pres_lock:
+        return jsonify(dict(_pres_state))
+
+
+@app.route('/api/browse/bin-qpck-open')
+def api_browse_bin_qpck_open():
+    path = _native_dialog(
+        'open', title='Selecione o bin.qpck do jogo',
+        filetypes=[('bin.qpck', 'bin.qpck'), ('Arquivos .qpck', '*.qpck'), ('Todos', '*.*')],
+    )
+    return jsonify({'path': path})
+
+
+# ── Tradução automática (DeepL) ──────────────────────────────────────────────
+
+_mt_state = {'running': False, 'done': 0, 'total': 0, 'errors': [], 'result': None}
+_mt_lock = threading.Lock()
+
+
+def _do_mt(limit, chars, dry_run, file_id=None):
+    import mt_deepl
+    def cb(done, total):
+        with _mt_lock:
+            _mt_state['done'] = done
+            _mt_state['total'] = total
+    try:
+        stats = mt_deepl.run(limit=limit, char_budget=chars, dry_run=dry_run,
+                             file_id=file_id, progress_cb=cb)
+        with _mt_lock:
+            _mt_state['result'] = stats
+    except Exception as e:
+        with _mt_lock:
+            _mt_state['errors'].append(str(e))
+    finally:
+        with _mt_lock:
+            _mt_state['running'] = False
+
+
+@app.route('/api/mt/run', methods=['POST'])
+def api_mt_run():
+    data = request.get_json() or {}
+    with _mt_lock:
+        if _mt_state['running']:
+            return jsonify({'error': 'Tradução já em andamento'}), 409
+        _mt_state.update({'running': True, 'done': 0, 'total': 0, 'errors': [], 'result': None})
+    threading.Thread(
+        target=_do_mt,
+        args=(data.get('limit'), data.get('chars'), bool(data.get('dry_run')),
+              data.get('file_id')),
+        daemon=True,
+    ).start()
+    return jsonify({'ok': True})
+
+
+@app.route('/api/mt/pending')
+def api_mt_pending():
+    """How much a run would cost — for the whole corpus or one file."""
+    import mt_deepl
+    file_id = request.args.get('file_id', type=int)
+    rows = db.get_untranslated_originals(file_id=file_id)
+    real = [r for r in rows if mt_deepl.is_translatable(r['original'])]
+    return jsonify({
+        'file_id': file_id,
+        'strings': len(real),
+        'chars': sum(len(r['original']) for r in real),
+        'skipped': len(rows) - len(real),
+    })
+
+
+@app.route('/api/mt/status')
+def api_mt_status():
+    with _mt_lock:
+        return jsonify(dict(_mt_state))
+
+
+@app.route('/api/mt/usage')
+def api_mt_usage():
+    """Report DeepL quota. The key is read from the environment by mt_deepl;
+    it is never accepted over HTTP or stored."""
+    import mt_deepl
+    key = os.environ.get('DEEPL_API_KEY')
+    if not key:
+        return jsonify({'configured': False, 'local': db.get_mt_usage()})
+    try:
+        usage = mt_deepl.get_usage(key)
+    except Exception as e:
+        return jsonify({'configured': True, 'error': str(e)})
+    used = usage.get('character_count', 0)
+    limit = usage.get('character_limit', 0)
+    return jsonify({'configured': True, 'used': used, 'limit': limit,
+                    'remaining': max(limit - used, 0), 'local': db.get_mt_usage()})
+
+
 if __name__ == '__main__':
-    app.run(debug=True, port=5000, threaded=True)
+    # use_reloader=False: the auto-reloader spawns a second process on every
+    # file save, and in this environment the old one doesn't reliably die —
+    # two live processes end up writing to the same SQLite file at once,
+    # which is what corrupted translations.db (files table wiped) twice in
+    # one session. Restart the server manually after editing code instead.
+    app.run(debug=True, port=5000, threaded=True, use_reloader=False)

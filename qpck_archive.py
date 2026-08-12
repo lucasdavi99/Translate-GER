@@ -110,6 +110,141 @@ def extract_all(qpck_path: str, output_dir: str, progress_cb=None) -> list:
     return results
 
 
+def patch_entries(qpck_path: str, patches: dict, progress_cb=None) -> dict:
+    """Apply many patch_entry() replacements in one pass over the file.
+
+    Opening the archive once and appending every payload in a single walk
+    matters at this scale: applying thousands of edits through patch_entry()
+    would reopen and re-read the 92k-row index each time. `patches` maps
+    entry index -> new bytes. Returns the undo table (index -> old
+    offset/size/hash) so the whole batch can be rolled back at once.
+    """
+    entries = read_index(qpck_path)
+    undo = {}
+    done = 0
+    total = len(patches)
+
+    with open(qpck_path, 'r+b') as f:
+        f.seek(0, os.SEEK_END)
+        cursor = f.tell()
+        for index, new_data in patches.items():
+            if not 0 <= index < len(entries):
+                raise IndexError(f"Índice fora do intervalo: {index} (total {len(entries)})")
+            old = entries[index]
+            undo[index] = {'offset': old.offset, 'size': old.size, 'hash': old.hash}
+
+            f.seek(cursor)
+            f.write(new_data)
+            f.seek(QPCK_HEADER_SIZE + index * QPCK_ENTRY_SIZE)
+            f.write(struct.pack('<qQi', cursor, old.hash, len(new_data)))
+            cursor += len(new_data)
+
+            done += 1
+            if progress_cb:
+                progress_cb(done, total)
+
+    return undo
+
+
+def restore_entries(qpck_path: str, undo: dict) -> int:
+    """Roll back a patch_entries() batch. Keys may be str (JSON round-trip)."""
+    with open(qpck_path, 'r+b') as f:
+        for index, old in undo.items():
+            f.seek(QPCK_HEADER_SIZE + int(index) * QPCK_ENTRY_SIZE)
+            f.write(struct.pack('<qQi', old['offset'], old['hash'], old['size']))
+    return len(undo)
+
+
+def compact_qpck(qpck_path: str, output_path: str = None, progress_cb=None) -> dict:
+    """Rewrite an archive so its data is contiguous again.
+
+    patch_entry/patch_entries append and orphan the bytes they replace, so an
+    archive that has been patched repeatedly carries dead space. This streams
+    each entry through in index order using the archive's own table — no
+    extraction to disk, unlike build_qpck() — and writes a fresh index.
+    Passing no output_path compacts in place via a temporary file.
+    """
+    entries = read_index(qpck_path)
+    in_place = output_path is None
+    target = (qpck_path + '.compact.tmp') if in_place else output_path
+
+    offset = QPCK_HEADER_SIZE + len(entries) * QPCK_ENTRY_SIZE
+    layout = []
+    for e in entries:
+        layout.append((e, offset))
+        offset += e.size
+
+    total = len(entries)
+    with open(qpck_path, 'rb') as src, open(target, 'wb') as out:
+        out.write(struct.pack('<ii', QPCK_MAGIC, total))
+        for e, new_offset in layout:
+            out.write(struct.pack('<qQi', new_offset, e.hash, e.size))
+
+        for i, (e, _) in enumerate(layout):
+            src.seek(e.offset)
+            remaining = e.size
+            while remaining > 0:
+                chunk = src.read(min(CHUNK_SIZE, remaining))
+                if not chunk:
+                    raise ValueError(f"EOF inesperado compactando a entrada {e.index}")
+                out.write(chunk)
+                remaining -= len(chunk)
+            if progress_cb:
+                progress_cb(i + 1, total)
+
+    old_size = os.path.getsize(qpck_path)
+    new_size = os.path.getsize(target)
+    if in_place:
+        os.replace(target, qpck_path)
+
+    return {
+        'path': qpck_path if in_place else target,
+        'file_count': total,
+        'old_size': old_size,
+        'new_size': new_size,
+        'reclaimed': old_size - new_size,
+    }
+
+
+def patch_entry(qpck_path: str, index: int, new_data: bytes) -> dict:
+    """Replace one entry's contents in place, without rewriting the archive.
+
+    Readers locate entries purely through the offset/size table, so the new
+    bytes can simply be appended and the entry's table row repointed at them.
+    The old bytes stay behind as dead space — a few hundred KB against a
+    multi-GB archive — which is a fair trade for turning a ~10 minute full
+    rebuild into a couple of seconds. Returns the previous offset/size so the
+    change can be undone.
+    """
+    entries = read_index(qpck_path)
+    if not 0 <= index < len(entries):
+        raise IndexError(f"Índice fora do intervalo: {index} (total {len(entries)})")
+    old = entries[index]
+
+    with open(qpck_path, 'r+b') as f:
+        f.seek(0, os.SEEK_END)
+        new_offset = f.tell()
+        f.write(new_data)
+        row = QPCK_HEADER_SIZE + index * QPCK_ENTRY_SIZE
+        f.seek(row)
+        f.write(struct.pack('<qQi', new_offset, old.hash, len(new_data)))
+
+    return {
+        'index': index,
+        'old_offset': old.offset,
+        'old_size': old.size,
+        'new_offset': new_offset,
+        'new_size': len(new_data),
+    }
+
+
+def restore_entry(qpck_path: str, index: int, offset: int, size: int, file_hash: int) -> None:
+    """Point an entry's table row back at its original bytes (undo of patch_entry)."""
+    with open(qpck_path, 'r+b') as f:
+        f.seek(QPCK_HEADER_SIZE + index * QPCK_ENTRY_SIZE)
+        f.write(struct.pack('<qQi', offset, file_hash, size))
+
+
 def build_qpck(folder_path: str, output_qpck_path: str, progress_cb=None) -> dict:
     """
     Rebuild a .qpck from a folder previously produced by extract_all

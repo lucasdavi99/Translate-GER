@@ -9,8 +9,42 @@ def _encode_cell(text: str, ctype: str) -> bytes:
     if ctype in ('UTF-16', 'UTF-16LE'):
         return text.encode('utf-16-le', errors='replace') + b'\x00\x00'
     if ctype == 'ASCII':
+        # ASCII columns hold identifiers (NP_001, AREA0), not prose. Accented
+        # text silently becomes '?' here, so callers should have filtered it
+        # out; encoding_issues() reports it before anything is written.
         return text.encode('ascii', errors='replace') + b'\x00'
     return text.encode('utf-8', errors='replace') + b'\x00'
+
+
+def encoding_issues(json_path: str, original_tr2_path: str) -> list:
+    """Translations that the target column cannot represent.
+
+    An ASCII column turns 'ção' into '???' without raising, so the damage only
+    shows up in-game as mangled text. Report it up front instead.
+    """
+    with open(json_path, 'r', encoding='utf-8') as f:
+        json_data = json.load(f)
+
+    parsed = parse_tr2(original_tr2_path)
+    types = {c['id']: c.get('type') for c in parsed['_internal']['columns']}
+
+    problems = []
+    for entry in json_data.get('strings', []):
+        text = entry.get('translated') or ''
+        if not text:
+            continue
+        ctype = types.get(entry.get('column_id'))
+        if ctype != 'ASCII':
+            continue
+        try:
+            text.encode('ascii')
+        except UnicodeEncodeError:
+            problems.append(
+                f"string #{entry.get('id')} (coluna {entry.get('column_id')}, ASCII): "
+                f"{text[:40]!r} tem caracteres fora do ASCII e viraria '?' — "
+                f"essa coluna guarda identificadores, não texto de tela."
+            )
+    return problems
 
 
 def _build_editable_column(col: dict, translations: dict) -> bytes:
@@ -35,7 +69,23 @@ def _build_editable_column(col: dict, translations: dict) -> bytes:
     offsets_size = col['cell_count'] * 4
     body = bytearray()
     offsets = [None] * col['cell_count']
-    cursor = COLUMN_HEADER_SIZE + offsets_size
+
+    # The gap between the offset table and the first string (captured verbatim
+    # by the parser — usually 8 bytes of last_mark + zeros) has to be preserved:
+    # cell offsets are absolute within the column, so dropping it shifts every
+    # pointer and the game reads garbage. The file still validates and keeps a
+    # plausible size, so this only shows up as a crash in whichever scene uses
+    # the table.
+    gap_template = col.get('gap') or b''
+    # Every real table in the game keeps at least these 8 bytes (last_mark +
+    # 4 zeros). A file that lacks them was produced by an earlier, buggy
+    # writer: it is internally consistent — it even round-trips byte for byte —
+    # but the game reads last_mark from this fixed position and gets string
+    # bytes instead, then crashes in whichever scene loads the table. Restore
+    # the gap so such a file is repaired on the next write.
+    if len(gap_template) < 8:
+        gap_template = b'\x00' * 8
+    cursor = COLUMN_HEADER_SIZE + offsets_size + len(gap_template)
 
     for idx, cell in enumerate(col['cells']):
         if not cell['valid']:
@@ -52,12 +102,18 @@ def _build_editable_column(col: dict, translations: dict) -> bytes:
     offsets = [o if o is not None else last_mark for o in offsets]
     offsets_bytes = b''.join(struct.pack('<i', o) for o in offsets)
 
+    # last_mark lives inside that gap, not after the strings — the game's own
+    # files never carry it at the end of the block. Reuse the original bytes
+    # and refresh only the mark, which moves when the text length changes.
+    gap = bytearray(gap_template)
+    if len(gap) >= 4:
+        struct.pack_into('<i', gap, 0, last_mark)
+
     blob = bytearray()
     blob += header
     blob += offsets_bytes
+    blob += gap
     blob += body
-    blob += struct.pack('<i', last_mark)
-    blob += b'\x00' * 4  # mandatory zero4 after last_mark
 
     pad = (-len(blob)) % 16
     blob += b'\x00' * pad
@@ -137,6 +193,13 @@ def inject_tr2(json_path: str, original_tr2_path: str, output_path: str) -> str:
 
     index_entries = []
     for col in columns:
+        # Column blocks start on a 16-byte boundary. The row-id counter block
+        # that precedes them is 4 + rows*4 bytes, so for many tables it ends
+        # mid-boundary (e.g. 0x78) and the game's file pads up to 0x80. Packing
+        # the column straight after the counter shifts the whole block, and
+        # since every cell offset is absolute the table reads as garbage —
+        # a crash confined to whichever scene loads it.
+        out += b'\x00' * ((-len(out)) % 16)
         col_start = len(out)
         blob = _build_editable_column(col, translations) if col['editable'] else col['raw_blob']
         out += blob

@@ -147,6 +147,20 @@ def parse_tr2(filepath: str) -> dict:
 
         cells = _decode_column(col_bytes, ctype, array_size, cell_count, col['id'])
         column_entry['cells'] = cells
+
+        # Between the offset table and the first string the game keeps a small
+        # gap — normally 8 bytes holding last_mark + 4 zeros, but a few tables
+        # differ. Rather than infer a rule (and get it wrong on the exceptions),
+        # record the original bytes so the writer can reproduce them exactly.
+        # Getting this wrong shifts every cell pointer and crashes the game
+        # only when that particular table is used.
+        tail = COLUMN_HEADER_SIZE + cell_count * 4
+        valid_offsets = [c_off for c_off in
+                         struct.unpack_from(f'<{cell_count}i', col_bytes, COLUMN_HEADER_SIZE)
+                         if 0 < c_off < len(col_bytes)] if cell_count else []
+        data_start = min(valid_offsets) if valid_offsets else tail + 8
+        column_entry['gap'] = bytes(col_bytes[tail:data_start]) if data_start >= tail else b'\x00' * 8
+
         columns.append(column_entry)
 
         for idx, cell in enumerate(cells):
