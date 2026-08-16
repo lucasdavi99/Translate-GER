@@ -72,6 +72,13 @@ def init_db():
         # index on the original text to stay fast over ~175k rows.
         conn.execute("CREATE INDEX IF NOT EXISTS idx_strings_original ON strings(original)")
 
+        # Cutscene caption timing (pres_tr2 caption_text.tr2 rows only):
+        # duration_ms is the studio's authored value from Event.scr, refreshed
+        # on every import like 'original'; duration_ms_override is the user's
+        # manual edit and survives re-imports like 'translated' does.
+        _migrate_add_column(conn, 'strings', 'duration_ms', "INTEGER")
+        _migrate_add_column(conn, 'strings', 'duration_ms_override', "INTEGER")
+
 
 def _migrate_add_column(conn, table, column, decl):
     cols = [row['name'] for row in conn.execute(f"PRAGMA table_info({table})")]
@@ -111,18 +118,20 @@ def _upsert_file(conn, filename, filepath, name_field, encoding, string_count, s
     file_id = conn.execute("SELECT id FROM files WHERE filename=?", (filename,)).fetchone()['id']
 
     # Upsert strings (preserve existing translations). 'address'/'original_zh'
-    # are only meaningful for gecv_str/gecv_title files; absent for .tr2.
+    # are only meaningful for gecv_str/gecv_title files; 'duration_ms' only
+    # for cutscene caption_text.tr2 rows — absent (None) for everything else.
     conn.executemany("""
-        INSERT INTO strings (file_id, string_index, original, is_empty, address, original_zh)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO strings (file_id, string_index, original, is_empty, address, original_zh, duration_ms)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(file_id, string_index) DO UPDATE SET
             original=excluded.original,
             is_empty=excluded.is_empty,
             address=excluded.address,
-            original_zh=excluded.original_zh
+            original_zh=excluded.original_zh,
+            duration_ms=excluded.duration_ms
     """, [
         (file_id, s['id'], s['original'], 1 if s['original'] == '' else 0,
-         s.get('address'), s.get('original_zh'))
+         s.get('address'), s.get('original_zh'), s.get('duration_ms'))
         for s in strings_data
     ])
 
@@ -184,7 +193,7 @@ def _update_translated_count(conn, file_id):
     conn.execute("UPDATE files SET translated_count=? WHERE id=?", (count, file_id))
 
 
-def get_files(page=1, per_page=100, search='', only_untranslated=False, only_translatable=True, file_kind=None):
+def get_files(page=1, per_page=100, search='', only_untranslated=False, only_translatable=True, file_kind=None, only_completed=False):
     offset = (page - 1) * per_page
     conditions = []
     params = []
@@ -192,20 +201,32 @@ def get_files(page=1, per_page=100, search='', only_untranslated=False, only_tra
     if only_translatable:
         conditions.append("is_translatable=1")
     if file_kind:
-        conditions.append("file_kind=?")
-        params.append(file_kind)
+        if isinstance(file_kind, (list, tuple, set)):
+            placeholders = ','.join('?' for _ in file_kind)
+            conditions.append(f"file_kind IN ({placeholders})")
+            params.extend(file_kind)
+        else:
+            conditions.append("file_kind=?")
+            params.append(file_kind)
     if search:
         conditions.append("(filename LIKE ? OR name_field LIKE ?)")
         params.extend([f'%{search}%', f'%{search}%'])
     if only_untranslated:
         conditions.append("translated_count < (string_count - (SELECT COUNT(*) FROM strings WHERE file_id=files.id AND is_empty=1))")
+    if only_completed:
+        conditions.append(
+            "string_count > 0 AND translated_count >= "
+            "(string_count - (SELECT COUNT(*) FROM strings WHERE file_id=files.id AND is_empty=1))"
+        )
 
     where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
 
     with get_conn() as conn:
         total = conn.execute(f"SELECT COUNT(*) FROM files {where}", params).fetchone()[0]
         rows = conn.execute(
-            f"SELECT * FROM files {where} ORDER BY filename LIMIT ? OFFSET ?",
+            f"""SELECT files.*,
+                       (SELECT COUNT(*) FROM strings WHERE file_id=files.id AND is_empty=1) AS empty_count
+                FROM files {where} ORDER BY filename LIMIT ? OFFSET ?""",
             params + [per_page, offset]
         ).fetchall()
     return [dict(r) for r in rows], total
@@ -264,6 +285,19 @@ def update_translation(file_id, string_index, translated, propagate=True):
             propagated = _propagate(conn, row['original'], translated, origin='human')
             return propagated
     return 0
+
+
+def update_duration_override(file_id, string_index, duration_ms):
+    """Save a manual caption-duration override (ms), or clear it (None) to
+    fall back to the studio default. Not propagated by identical original
+    text like translations are — the same line can appear in different
+    cutscenes with different pacing, so one scene's timing fix would be
+    wrong applied blindly to another."""
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE strings SET duration_ms_override=? WHERE file_id=? AND string_index=?",
+            (duration_ms, file_id, string_index),
+        )
 
 
 def _propagate(conn, original, translated, origin='human', overwrite=False):

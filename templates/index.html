@@ -95,6 +95,11 @@
   .str-translated textarea { width: 100%; background: transparent; border: none; color: var(--text); font-size: 0.82rem; line-height: 1.5; resize: none; font-family: inherit; min-height: 44px; }
   .str-translated textarea:focus { outline: none; background: rgba(108,99,255,0.06); border-radius: 4px; }
   .str-translated textarea::placeholder { color: var(--text-dim); font-style: italic; }
+  .str-duration { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 0.72rem; color: var(--text-dim); }
+  .str-duration label { display: flex; align-items: center; gap: 4px; }
+  .str-duration input[type="number"] { width: 64px; background: rgba(255,255,255,0.04); border: 1px solid var(--border); border-radius: 4px; color: var(--text); font-size: 0.75rem; padding: 2px 6px; }
+  .str-duration input[type="number"]:focus { outline: none; border-color: var(--accent); }
+  .str-duration .duration-secs { font-variant-numeric: tabular-nums; }
   .empty-row .str-original p { color: #333; font-style: italic; }
 
   .no-file { flex: 1; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 16px; color: var(--text-dim); }
@@ -184,6 +189,7 @@
         <span id="fileMtCost" style="font-size:0.75rem; color:var(--text-dim); white-space:nowrap"></span>
         <button class="btn" id="btnMtFile" onclick="openMtModal(currentFileId)" title="Traduzir automaticamente só este arquivo">🌐 Traduzir este arquivo</button>
         <button class="btn" onclick="exportCurrentFile()" title="Baixar .tr2 traduzido">⬇ Exportar este arquivo</button>
+        <button class="btn" id="btnCopyOriginals" onclick="copyOriginalStrings()" title="Copiar todas as falas originais deste arquivo">📋 Copiar originais</button>
       </div>
       <div class="string-list" id="stringList"></div>
     </div>
@@ -230,20 +236,14 @@
 <div class="modal-overlay hidden" id="exportModal">
   <div class="modal">
     <h3>💾 Exportar arquivos traduzidos</h3>
-    <p style="font-size:0.82rem; color:var(--text-dim)">Exporta todos os arquivos com pelo menos uma string traduzida para a pasta de saída.</p>
+    <p style="font-size:0.82rem; color:var(--text-dim)">Exporta todos os arquivos com tradução 100% completa para a pasta de saída.</p>
 
-    <!-- Folder Picker Button for Export -->
-    <div style="display: flex; gap: 8px; align-items: center;">
-      <input type="file" id="exportFolderInput" webkitdirectory mozdirectory style="display: none;">
-      <button class="btn btn-success" style="flex: 1;" onclick="document.getElementById('exportFolderInput').click()">Selecionar pasta de saída...</button>
-      <span id="exportFolderSelected" style="font-size: 0.82rem; color: var(--text-dim); flex: 1; text-align: right;">Nenhuma pasta selecionada</span>
+    <label style="font-size: 0.82rem; color: var(--text-dim); display:block; margin-bottom:4px">Pasta de saída</label>
+    <div style="display:flex; gap:8px;">
+      <input type="text" id="exportFolder" placeholder="C:\Users\voce\Jogo\traduzidos" style="flex:1">
+      <button class="btn" onclick="browseInto('exportFolder', 'folder')">Escolher...</button>
     </div>
-
-    <!-- Fallback text input for manual path -->
-    <details style="font-size: 0.78rem; color: var(--text-dim);">
-      <summary style="cursor: pointer;">Inserir caminho manualmente</summary>
-      <input type="text" id="exportFolder" placeholder="/home/usuario/Jogo/traduzidos" style="margin-top: 8px;">
-    </details>
+    <p style="font-size: 0.72rem; color: var(--text-dim); margin-top:4px">A pasta pode estar vazia — será criada se não existir.</p>
 
     <div id="exportProgress" class="progress-section" style="display:none">
       <div class="progress-bar-wrap"><div class="progress-bar-fill" id="exportBar" style="width:0%"></div></div>
@@ -508,6 +508,7 @@ let searchTerm = '';
 let searchTimer = null;
 let currentFileId = null;
 let currentFileInfo = null;
+let currentStrings = [];
 let importPollTimer = null;
 let exportPollTimer = null;
 let saveTimers = {};
@@ -616,7 +617,7 @@ function renderFileList(files, total) {
     container.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-dim);font-size:0.82rem">Nenhum arquivo encontrado</div>';
   } else {
     container.innerHTML = files.map(f => {
-      const nonEmpty = f.string_count - 0; // approximate
+      const nonEmpty = f.string_count - (f.empty_count || 0);
       const pct = nonEmpty > 0 ? f.translated_count / nonEmpty : 0;
       const pill = pct >= 1 && nonEmpty > 0
         ? '<span class="pill pill-done">✓ completo</span>'
@@ -724,6 +725,7 @@ async function openFile(fileId, jumpToIndex) {
   document.getElementById('editorTitle').textContent =
     `${data.file.filename}  •  ${data.file.name_field || ''}  •  ${data.strings.length} strings`;
 
+  currentStrings = data.strings;
   renderStrings(data.strings, data.file);
   updateFileMtCost(fileId);
 
@@ -739,7 +741,17 @@ async function openFile(fileId, jumpToIndex) {
 
 function renderStrings(strings, fileInfo) {
   const list = document.getElementById('stringList');
-  const showGecvMeta = fileInfo.file_kind && fileInfo.file_kind !== 'tr2';
+  // Only GECV_STR.bin files (file_kind 'gecv_str'/'gecv_title') carry a fixed
+  // address and a Chinese reference. pres_tr2 files (bin.qpck) are plain
+  // English .tr2 tables like the old 'tr2' kind — they just don't come from
+  // data.qpck. Treating them the same as GECV_STR here made a genuinely empty
+  // string (e.g. a silent beat in a cutscene) show as "English pending —
+  // see Chinese ref", a reference that never existed for that file.
+  const showGecvMeta = fileInfo.file_kind === 'gecv_str' || fileInfo.file_kind === 'gecv_title';
+  // Cutscene subtitle rows (bin.qpck caption_text.tr2) carry a per-line
+  // display duration in Event.scr — see event_scr.py. Editable here as a
+  // manual override; leaving it blank keeps the studio's original timing.
+  const showDuration = fileInfo.file_kind === 'pres_tr2' && /-caption_text\.tr2$/.test(fileInfo.filename || '');
 
   list.innerHTML = strings.map((s, idx) => {
     const originalHtml = escapeHtml(s.original || '').replace(/(&lt;br&gt;|&lt;\/?b&gt;|&lt;\/?i&gt;)/gi,
@@ -753,6 +765,19 @@ function renderStrings(strings, fileInfo) {
     const zhRef = showGecvMeta && s.original_zh
       ? `<p style="margin-top:6px; color:var(--accent2); font-size:0.75rem">ref. chinês: ${escapeHtml(s.original_zh)}</p>` : '';
     const needsReview = s.origin === 'mt';
+    const durationHtml = showDuration ? `
+      <div class="str-duration">
+        <label>duração
+          <input type="number" min="0" step="10"
+            id="dur-${s.string_index}"
+            value="${s.duration_ms_override != null ? s.duration_ms_override : (s.duration_ms != null ? s.duration_ms : '')}"
+            placeholder="—"
+            oninput="scheduleDurationSave(${fileInfo.id}, ${s.string_index}, this)"
+          /> ms
+        </label>
+        ${s.duration_ms != null ? `<span class="pill pill-empty">padrão do estúdio: ${s.duration_ms}ms</span>` : ''}
+        <span class="duration-secs" id="dur-secs-${s.string_index}">${(((s.duration_ms_override != null ? s.duration_ms_override : s.duration_ms) || 0) / 1000).toFixed(2)}s</span>
+      </div>` : '';
     return `<div class="string-row${s.translated ? ' translated' : ''}${isEmpty ? ' empty-row' : ''}${needsReview ? ' mt-row' : ''}" id="row-${s.string_index}">
       <div class="str-idx">${s.string_index}${needsReview ? '<br><span class="mt-tag" title="Tradução automática ainda não revisada">MT</span>' : ''}</div>
       <div class="str-original">${gecvMeta}<p>${isEmpty ? '<em>(sem original em inglês)</em>' : (pendingOriginal ? '<em>(inglês pendente — veja a ref. em chinês)</em>' : originalHtml)}</p>${zhRef}</div>
@@ -765,6 +790,7 @@ function renderStrings(strings, fileInfo) {
           onkeydown="handleKeydown(event, ${s.string_index})"
           oninput="scheduleSave(${fileInfo.id}, ${s.string_index}, this)"
         >${escapeHtml(s.translated)}</textarea>
+        ${durationHtml}
       </div>
     </div>`;
   }).join('');
@@ -806,6 +832,22 @@ function scheduleSave(fileId, stringIndex, textarea) {
   }, 600);
 }
 
+function scheduleDurationSave(fileId, stringIndex, input) {
+  const key = `dur-${fileId}-${stringIndex}`;
+  clearTimeout(saveTimers[key]);
+  const val = input.value;
+  const secsEl = document.getElementById(`dur-secs-${stringIndex}`);
+  if (secsEl) secsEl.textContent = ((val === '' ? 0 : parseInt(val, 10)) / 1000).toFixed(2) + 's';
+  saveTimers[key] = setTimeout(async () => {
+    const r = await fetch(`/api/files/${fileId}/strings/${stringIndex}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ duration_ms: val === '' ? null : parseInt(val, 10) }),
+    }).then(r => r.json());
+    if (r.stats) updateStatsFromObj(r.stats);
+  }, 600);
+}
+
 function updateStatsFromObj(r) {
   document.getElementById('s-files').textContent = r.total_files.toLocaleString();
   document.getElementById('s-strings').textContent = r.total_strings.toLocaleString();
@@ -823,6 +865,34 @@ async function exportCurrentFile() {
   const a = document.createElement('a');
   a.href = `/api/files/${currentFileId}/export`;
   a.click();
+}
+
+async function copyOriginalStrings() {
+  if (!currentStrings.length) return;
+  const text = currentStrings
+    .filter(s => s.original !== '')
+    .map(s => s.original)
+    .join('\n\n');
+  const btn = document.getElementById('btnCopyOriginals');
+  const original = btn.textContent;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    btn.textContent = '✓ Copiado!';
+  } catch (e) {
+    btn.textContent = '✗ Falha ao copiar';
+  }
+  setTimeout(() => { btn.textContent = original; }, 1500);
 }
 
 // ── Import Modal ──────────────────────────────────────────────────────────────
@@ -983,8 +1053,6 @@ function openExportModal() {
   document.getElementById('exportProgress').style.display = 'none';
   document.getElementById('btnStartExport').disabled = false;
   document.getElementById('exportErrors').textContent = '';
-  document.getElementById('exportFolderInput').value = '';
-  document.getElementById('exportFolderSelected').textContent = 'Nenhuma pasta selecionada';
   document.getElementById('exportFolder').value = '';
 }
 function closeExportModal() {
@@ -992,41 +1060,8 @@ function closeExportModal() {
   document.getElementById('exportModal').classList.add('hidden');
 }
 
-// Handle export folder selection from file picker
-document.addEventListener('DOMContentLoaded', () => {
-  const exportFolderInput = document.getElementById('exportFolderInput');
-  if (exportFolderInput) {
-    exportFolderInput.addEventListener('change', () => {
-      if (exportFolderInput.files.length > 0) {
-        const firstFile = exportFolderInput.files[0];
-        let folderName = 'Pasta selecionada';
-        if (firstFile.webkitRelativePath) {
-          const pathParts = firstFile.webkitRelativePath.split('/');
-          folderName = pathParts[0] || 'Pasta selecionada';
-        }
-        document.getElementById('exportFolderSelected').textContent = `📁 ${folderName}`;
-      }
-    });
-  }
-});
-
 async function startBatchExport() {
-  const exportFolderInput = document.getElementById('exportFolderInput');
-  let folder = null;
-
-  // Try to get the folder from the file picker
-  if (exportFolderInput && exportFolderInput.files.length > 0) {
-    const firstFile = exportFolderInput.files[0];
-    if (firstFile.webkitRelativePath) {
-      const pathParts = firstFile.webkitRelativePath.split('/');
-      folder = pathParts[0];
-    }
-  }
-
-  // Fallback to manual path input
-  if (!folder) {
-    folder = document.getElementById('exportFolder').value.trim();
-  }
+  const folder = document.getElementById('exportFolder').value.trim();
 
   if (!folder) {
     alert('Selecione uma pasta ou informe um caminho manualmente');

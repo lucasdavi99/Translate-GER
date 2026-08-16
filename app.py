@@ -181,8 +181,12 @@ def api_delete_all_files():
 @app.route('/api/files/<int:file_id>/strings/<int:string_index>', methods=['PUT'])
 def api_save_translation(file_id, string_index):
     data = request.get_json()
-    translated = data.get('translated', '')
-    db.update_translation(file_id, string_index, translated)
+    if 'translated' in data:
+        db.update_translation(file_id, string_index, data.get('translated', ''))
+    if 'duration_ms' in data:
+        raw = data.get('duration_ms')
+        duration_ms = int(raw) if raw not in (None, '') else None
+        db.update_duration_override(file_id, string_index, duration_ms)
     stats = db.get_stats()
     return jsonify({'ok': True, 'stats': stats})
 
@@ -349,7 +353,7 @@ def api_export_file(file_id):
         json.dump(json_data, jf, ensure_ascii=False)
         json_tmp = jf.name
 
-    out_name = file_info['filename'].replace('.tr2', '_ptbr.tr2')
+    out_name = file_info['filename']
     with tempfile.NamedTemporaryFile(suffix='.tr2', delete=False) as tf:
         out_tmp = tf.name
 
@@ -532,11 +536,13 @@ _export_lock = threading.Lock()
 
 def _do_batch_export(output_folder):
     global _export_state
-    # file_kind='tr2': gecv_str/gecv_title aren't part of the .qpck batch —
-    # they have their own export route and their own 'package' assembly step.
-    files, total = db.get_files(page=1, per_page=999999, only_untranslated=False, file_kind='tr2')
-    # Only export files that have at least one translation
-    to_export = [f for f in files if f['translated_count'] > 0]
+    # file_kind in ('tr2', 'pres_tr2'): gecv_str/gecv_title aren't part of the
+    # .qpck batch — they have their own export route and their own 'package'
+    # assembly step. 'tr2' is the legacy data.qpck import; 'pres_tr2' is the
+    # current bin.qpck pipeline — both share the same .tr2 injection format.
+    # Only export files that are 100% complete (empty-original strings don't count as pending)
+    to_export, _total = db.get_files(page=1, per_page=999999, only_completed=True,
+                                      file_kind=('tr2', 'pres_tr2'))
 
     with _export_lock:
         _export_state = {'running': True, 'done': 0, 'total': len(to_export), 'errors': []}
@@ -783,6 +789,8 @@ def _do_pres_extract(qpck_path, out_dir, country):
     try:
         summary = pres_archive.extract_locale_tr2(
             qpck_path, out_dir, country=country, progress_cb=_pres_progress('extraindo'))
+        pres_archive.extract_event_scr_durations(
+            qpck_path, out_dir, country=country, progress_cb=_pres_progress('lendo duração das cutscenes'))
         with _pres_lock:
             _pres_state['result'] = summary
         _do_pres_import(out_dir, chain=True)
@@ -802,6 +810,7 @@ def _do_pres_import(out_dir, chain=False):
                                 'total': 0, 'errors': [], 'result': None})
     try:
         manifest = pres_archive.load_manifest(out_dir)['files']
+        durations = pres_archive.load_durations(out_dir)
         total = len(manifest)
         imported = skipped = 0
         with db.get_conn() as conn:
@@ -812,6 +821,11 @@ def _do_pres_import(out_dir, chain=False):
                 except Exception:
                     skipped += 1
                     continue
+                row_durations = durations.get(key, {})
+                for s in parsed['strings']:
+                    d = row_durations.get(str(s['id']))
+                    if d is not None:
+                        s['duration_ms'] = d
                 meta = parsed['metadata']
                 db.upsert_file(
                     filename=info['file'], filepath=path, name_field=meta['name_field'],
@@ -851,12 +865,19 @@ def _do_pres_apply(qpck_path, out_dir):
         by_name = {f['filename']: f for f in files}
 
         touched = []
+        duration_targets = {}
         for key, info in manifest.items():
             finfo = by_name.get(info['file'])
-            if not finfo or not finfo['translated_count']:
+            if not finfo:
+                continue
+            strings = db.get_file_strings(finfo['id'])
+            row_overrides = {s['string_index']: s['duration_ms_override'] for s in strings
+                              if s['duration_ms_override'] is not None}
+            if row_overrides:
+                duration_targets[key] = {str(row): ms for row, ms in row_overrides.items()}
+            if not finfo['translated_count'] and not row_overrides:
                 continue
             path = os.path.join(out_dir, info['file'])
-            strings = db.get_file_strings(finfo['id'])
             translated_by_index = {s['string_index']: s['translated'] for s in strings}
             orig = parse_tr2(path)
             json_data = {
@@ -878,7 +899,8 @@ def _do_pres_apply(qpck_path, out_dir):
             return
 
         result = pres_archive.apply_locale_tr2(
-            qpck_path, out_dir, keys=touched, progress_cb=_pres_progress('aplicando'))
+            qpck_path, out_dir, keys=touched, durations=duration_targets,
+            progress_cb=_pres_progress('aplicando'))
         undo_path = os.path.join(out_dir, 'undo_bin.json')
         with open(undo_path, 'w', encoding='utf-8') as f:
             json.dump(result['undo'], f)

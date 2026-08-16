@@ -1,0 +1,22 @@
+{
+ "files": {
+  "norn_topic_72C113062448BBD6": {
+   "file": "norn_topic_72C113062448BBD6.tr2",
+   "qpck_index": 25134,
+   "name_field": "norn_topic",
+   "hash": 8268911307928419286
+  },
+  "norn_topic_A8BD0981E2762F2D": {
+   "file": "norn_topic_A8BD0981E2762F2D.tr2",
+   "qpck_index": 36985,
+   "name_field": "norn_topic",
+   "hash": 12158885022425034541
+  },
+  "showpiece_B9017C738C0A9107": {
+   "file": "showpiece_B9017C738C0A9107.tr2",
+   "qpck_index": 40652,
+   "name_field": "showpiece",
+   "hash": 13331073207705964807
+  }
+ }
+}

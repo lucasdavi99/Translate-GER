@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import json
 import sys
 import os
 
@@ -11,6 +12,7 @@ import gecv_str_parser
 from gecv_harvester import harvest
 import packager
 import pres_archive
+import data_archive
 import db
 
 
@@ -255,6 +257,82 @@ def cmd_pres_revert(args):
     print(f"Revertidas {n} entrada(s) em {args.qpck}")
 
 
+def cmd_data_extract(args):
+    try:
+        r = data_archive.extract(args.qpck, args.output_dir, progress_cb=_progress('varrendo'))
+        print(f"Extraído(s) {r['tables']} tabela(s) → {args.output_dir}")
+    except Exception as e:
+        print(f"ERRO na extração: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+def cmd_data_import(args):
+    manifest = data_archive.load_manifest(args.folder)
+    ok = 0
+    with db.get_conn() as conn:
+        for key, info in manifest.items():
+            path = os.path.join(args.folder, info['file'])
+            parsed = parse_tr2(path)
+            meta = parsed['metadata']
+            db.upsert_file(
+                filename=info['file'], filepath=path, name_field=meta['name_field'],
+                encoding=meta['encoding'], string_count=meta['string_count'],
+                strings_data=parsed['strings'], is_translatable=True,
+                file_kind='data_tr2', conn=conn,
+            )
+            conn.execute("UPDATE files SET source_ref=? WHERE filename=?",
+                        (json.dumps({'qpck_index': info['qpck_index']}), info['file']))
+            ok += 1
+    print(f"Importadas {ok} tabela(s) de item/enciclopédia")
+    print(f"  {db.get_stats()}")
+
+
+def cmd_data_apply(args):
+    manifest = data_archive.load_manifest(args.folder)
+    files, _ = db.get_files(page=1, per_page=999999, only_untranslated=False, file_kind='data_tr2')
+    by_name = {f['filename']: f for f in files}
+
+    touched = []
+    for key, info in manifest.items():
+        finfo = by_name.get(info['file'])
+        if not finfo or not finfo['translated_count']:
+            continue
+        path = os.path.join(args.folder, info['file'])
+        strings = db.get_file_strings(finfo['id'])
+        translated_by_index = {s['string_index']: s['translated'] for s in strings}
+        orig = parse_tr2(path)
+        json_data = {'metadata': orig['metadata'],
+                     'strings': [{**s, 'translated': translated_by_index.get(s['id'], '')}
+                                 for s in orig['strings']]}
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix='.json', delete=False, mode='w', encoding='utf-8') as jf:
+            json.dump(json_data, jf, ensure_ascii=False)
+            tmp = jf.name
+        inject_tr2(tmp, path, path)
+        os.unlink(tmp)
+        touched.append(key)
+
+    if not touched:
+        print("Nenhuma tabela com tradução — nada a aplicar.")
+        return
+
+    result = data_archive.apply(args.qpck, args.folder, keys=touched, progress_cb=_progress('aplicando'))
+    undo_path = args.undo or (args.folder + os.sep + 'undo_data.json')
+    with open(undo_path, 'w', encoding='utf-8') as f:
+        json.dump(result['undo'], f)
+    print(f"Aplicado: {result['files']} tabela(s) | undo → {undo_path}")
+    for r in result['rejected']:
+        print(f"  REJEITADO: {r}")
+
+
+def cmd_data_revert(args):
+    with open(args.undo, encoding='utf-8') as f:
+        undo = json.load(f)
+    from qpck_archive import restore_entries
+    n = restore_entries(args.qpck, undo)
+    print(f"Revertidas {n} tabela(s) em {args.qpck}")
+
+
 def cmd_verify(args):
     from validators import validate_folder, verify_roundtrip, check_structure
     if os.path.isfile(args.target):
@@ -410,6 +488,27 @@ def build_parser():
     p_pr.add_argument('qpck', help='Caminho do bin.qpck')
     p_pr.add_argument('undo', help='Arquivo undo_bin.json')
     p_pr.set_defaults(func=cmd_pres_revert)
+
+    # ── data.qpck: itens/armas (showpiece) e enciclopédia (norn_topic) ──
+    p_dx = sub.add_parser('data-extract', help='Extrair as tabelas de item/enciclopédia lidas direto do data.qpck')
+    p_dx.add_argument('qpck', help='Caminho do data.qpck')
+    p_dx.add_argument('output_dir', help='Pasta de saída')
+    p_dx.set_defaults(func=cmd_data_extract)
+
+    p_di = sub.add_parser('data-import', help='Importar para o banco as tabelas extraídas do data.qpck')
+    p_di.add_argument('folder', help='Pasta gerada por data-extract')
+    p_di.set_defaults(func=cmd_data_import)
+
+    p_da = sub.add_parser('data-apply', help='Gravar as traduções do banco de volta no data.qpck')
+    p_da.add_argument('qpck', help='Caminho do data.qpck')
+    p_da.add_argument('folder', help='Pasta gerada por data-extract')
+    p_da.add_argument('--undo', help='Onde salvar o manifesto de reversão')
+    p_da.set_defaults(func=cmd_data_apply)
+
+    p_dr = sub.add_parser('data-revert', help='Desfazer um data-apply usando o manifesto de undo')
+    p_dr.add_argument('qpck', help='Caminho do data.qpck')
+    p_dr.add_argument('undo', help='Arquivo undo_data.json')
+    p_dr.set_defaults(func=cmd_data_revert)
 
     p_vf = sub.add_parser('verify', help='Conferir round-trip byte a byte de um .tr2 ou de uma pasta inteira')
     p_vf.add_argument('target', help='Arquivo .tr2 ou pasta com os .tr2 extraídos')
