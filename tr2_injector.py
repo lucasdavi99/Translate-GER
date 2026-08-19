@@ -66,6 +66,12 @@ def _build_editable_column(col: dict, translations: dict) -> bytes:
     header[120:124] = rh['data_78_7b']
     struct.pack_into('<i', header, 124, col['cell_count'])
 
+    # The offset table has exactly one entry per row (cell_count), no matter
+    # array_size — for array_size>1 each row's single offset points to
+    # array_size null-terminated strings packed back-to-back, not to a
+    # separate offset per variant. col['cells'] is the flat, row-major
+    # decode of that (array_size entries per row; 1 when array_size<=1).
+    effective_array = col['array_size'] if col['array_size'] >= 1 else 1
     offsets_size = col['cell_count'] * 4
     body = bytearray()
     offsets = [None] * col['cell_count']
@@ -87,16 +93,26 @@ def _build_editable_column(col: dict, translations: dict) -> bytes:
         gap_template = b'\x00' * 8
     cursor = COLUMN_HEADER_SIZE + offsets_size + len(gap_template)
 
-    for idx, cell in enumerate(col['cells']):
-        if not cell['valid']:
-            continue  # patched to last_mark below, like GECV's invalid_offset_list
-        text = translations.get((col['id'], idx))
-        if not text:
-            text = cell['text']
-        encoded = _encode_cell(text, col['type'])
-        offsets[idx] = cursor
-        body += encoded
-        cursor += len(encoded)
+    cells = col['cells']
+    for row in range(col['cell_count']):
+        base = row * effective_array
+        if not cells[base]['valid']:
+            continue  # whole row absent, like GECV's invalid_offset_list
+        offsets[row] = cursor
+        for a in range(effective_array):
+            cell = cells[base + a]
+            text = translations.get((col['id'], base + a))
+            if not text:
+                text = cell['text']
+            # The opaque cursor marker stripped at parse time (see
+            # _split_cursor_prefix) isn't something a translator edits — it's
+            # never in `text` either way, so it has to be glued back on here,
+            # from the same cell that had it split off, whether or not this
+            # slot was translated.
+            full_text = cell.get('prefix', '') + text
+            encoded = _encode_cell(full_text, col['type'])
+            body += encoded
+            cursor += len(encoded)
 
     last_mark = cursor
     offsets = [o if o is not None else last_mark for o in offsets]

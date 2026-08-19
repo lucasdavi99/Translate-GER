@@ -61,8 +61,12 @@
   .file-meta { font-size: 0.7rem; color: var(--text-dim); display: flex; gap: 8px; align-items: center; }
   .pill { padding: 1px 6px; border-radius: 99px; font-size: 0.65rem; font-weight: 600; }
   .pill-done { background: #14532d; color: var(--green); }
+  .pill-review { background: #1e3a5f; color: #7dd3fc; }
   .pill-partial { background: #713f12; color: var(--yellow); }
   .pill-empty { background: #1f2937; color: var(--text-dim); }
+  .review-check { display: flex; align-items: center; gap: 3px; font-size: 0.68rem; color: var(--text-dim); white-space: nowrap; }
+  .review-check input[type=checkbox] { margin: 0; cursor: pointer; }
+  .review-check input[type=checkbox]:disabled { cursor: not-allowed; opacity: 0.4; }
   .mini-bar { height: 3px; background: var(--border); border-radius: 2px; overflow: hidden; flex: 1; }
   .mini-bar-fill { height: 100%; background: var(--green); border-radius: 2px; transition: width 0.3s; }
   .search-snippet { font-size: 0.78rem; color: var(--text-dim); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -136,6 +140,7 @@
     <div class="stat">Arquivos: <strong id="s-files">—</strong></div>
     <div class="stat">Strings: <strong id="s-strings">—</strong></div>
     <div class="stat">Traduzidas: <strong id="s-translated">—</strong></div>
+    <div class="stat">Revisados: <strong id="s-reviewed">—</strong></div>
     <svg class="progress-ring" viewBox="0 0 36 36">
       <circle class="bg" cx="18" cy="18" r="15.9"/>
       <circle class="fg" id="progressRing" cx="18" cy="18" r="15.9" stroke-dasharray="100 100" stroke-dashoffset="100"/>
@@ -147,6 +152,7 @@
   <details style="position:relative">
     <summary class="btn" style="list-style:none">⋯ Outros</summary>
     <div style="position:absolute; right:0; top:110%; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:8px; display:flex; flex-direction:column; gap:6px; z-index:50; white-space:nowrap">
+      <button class="btn" onclick="approveAllCompleted()">✅ Aprovar todos os 100%</button>
       <button class="btn" onclick="openGecvImportModal()">📝 Importar GECV_STR/TITLE</button>
       <button class="btn" onclick="openPackageModal()">🎁 Montar pacote final</button>
       <button class="btn" onclick="openImportModal()">📂 Importar pasta .tr2</button>
@@ -188,6 +194,10 @@
         <h2 id="editorTitle">—</h2>
         <span id="fileMtCost" style="font-size:0.75rem; color:var(--text-dim); white-space:nowrap"></span>
         <button class="btn" id="btnMtFile" onclick="openMtModal(currentFileId)" title="Traduzir automaticamente só este arquivo">🌐 Traduzir este arquivo</button>
+        <label class="review-check" id="editorReviewCheck" title="Marca o arquivo como revisado (exige 100% traduzido)">
+          <input type="checkbox" id="editorReviewInput" onclick="toggleReviewed(currentFileId, this.checked)">
+          Revisado
+        </label>
         <button class="btn" onclick="exportCurrentFile()" title="Baixar .tr2 traduzido">⬇ Exportar este arquivo</button>
         <button class="btn" id="btnCopyOriginals" onclick="copyOriginalStrings()" title="Copiar todas as falas originais deste arquivo">📋 Copiar originais</button>
       </div>
@@ -236,7 +246,7 @@
 <div class="modal-overlay hidden" id="exportModal">
   <div class="modal">
     <h3>💾 Exportar arquivos traduzidos</h3>
-    <p style="font-size:0.82rem; color:var(--text-dim)">Exporta todos os arquivos com tradução 100% completa para a pasta de saída.</p>
+    <p style="font-size:0.82rem; color:var(--text-dim)">Exporta todos os arquivos com tradução 100% completa e marcados como revisados para a pasta de saída.</p>
 
     <label style="font-size: 0.82rem; color: var(--text-dim); display:block; margin-bottom:4px">Pasta de saída</label>
     <div style="display:flex; gap:8px;">
@@ -362,8 +372,9 @@
     <h3>🚀 Aplicar traduções no jogo</h3>
     <p style="font-size:0.82rem; color:var(--text-dim)">
       Grava as traduções salvas de volta no <code>bin.qpck</code> da instalação. Só os arquivos
-      com tradução são reescritos; um manifesto de reversão (<code>undo_bin.json</code>) é
-      gravado na pasta de trabalho. <strong>Feche o jogo antes.</strong>
+      100% traduzidos e marcados como revisados têm o texto reescrito (arquivos pendentes de
+      revisão aparecem como erro na lista abaixo); um manifesto de reversão
+      (<code>undo_bin.json</code>) é gravado na pasta de trabalho. <strong>Feche o jogo antes.</strong>
     </p>
     <label style="font-size:0.78rem; color:var(--text-dim)">Caminho do bin.qpck</label>
     <div style="display:flex; gap:8px;">
@@ -526,6 +537,7 @@ async function loadStats() {
   document.getElementById('s-files').textContent = r.total_files.toLocaleString();
   document.getElementById('s-strings').textContent = r.total_strings.toLocaleString();
   document.getElementById('s-translated').textContent = r.translated_strings.toLocaleString();
+  document.getElementById('s-reviewed').textContent = r.reviewed_files.toLocaleString();
   const pct = r.total_strings > 0 ? (r.translated_strings / r.total_strings) : 0;
   const circ = document.getElementById('progressRing');
   const circumference = 2 * Math.PI * 15.9;
@@ -619,17 +631,25 @@ function renderFileList(files, total) {
     container.innerHTML = files.map(f => {
       const nonEmpty = f.string_count - (f.empty_count || 0);
       const pct = nonEmpty > 0 ? f.translated_count / nonEmpty : 0;
-      const pill = pct >= 1 && nonEmpty > 0
-        ? '<span class="pill pill-done">✓ completo</span>'
-        : f.translated_count > 0
-          ? `<span class="pill pill-partial">${f.translated_count}/${f.string_count}</span>`
-          : '<span class="pill pill-empty">0%</span>';
+      const isComplete = pct >= 1 && nonEmpty > 0;
+      const pill = isComplete && f.reviewed
+        ? '<span class="pill pill-done">✓ revisado</span>'
+        : isComplete
+          ? '<span class="pill pill-review">⚠ revisar</span>'
+          : f.translated_count > 0
+            ? `<span class="pill pill-partial">${f.translated_count}/${f.string_count}</span>`
+            : '<span class="pill pill-empty">0%</span>';
       const isActive = f.id === currentFileId ? ' active' : '';
+      const reviewCheck = `<label class="review-check" onclick="event.stopPropagation()" title="${isComplete ? 'Marcar como revisado' : 'Termine a tradução primeiro'}">
+          <input type="checkbox" ${f.reviewed ? 'checked' : ''} ${isComplete ? '' : 'disabled'}
+                 onchange="toggleReviewed(${f.id}, this.checked)">
+        </label>`;
       return `<div class="file-item${isActive}" onclick="openFile(${f.id})" data-id="${f.id}">
         <button class="file-delete" onclick="event.stopPropagation(); deleteFile(${f.id}, '${f.filename.replace(/'/g, "\\'")}')" title="Remover do banco">✕</button>
         <div class="file-name" title="${f.filename}">${f.filename}</div>
         <div class="file-meta">
           ${pill}
+          ${reviewCheck}
           <div class="mini-bar"><div class="mini-bar-fill" style="width:${Math.min(pct*100,100).toFixed(1)}%"></div></div>
           <span>${f.name_field || '—'}</span>
         </div>
@@ -728,6 +748,7 @@ async function openFile(fileId, jumpToIndex) {
   currentStrings = data.strings;
   renderStrings(data.strings, data.file);
   updateFileMtCost(fileId);
+  updateReviewCheckbox(data.file);
 
   if (jumpToIndex !== undefined) {
     const row = document.getElementById(`row-${jumpToIndex}`);
@@ -737,6 +758,49 @@ async function openFile(fileId, jumpToIndex) {
       setTimeout(() => row.classList.remove('flash-highlight'), 1500);
     }
   }
+}
+
+function updateReviewCheckbox(fileInfo) {
+  const nonEmpty = fileInfo.string_count - (fileInfo.empty_count || 0);
+  const isComplete = nonEmpty > 0 && fileInfo.translated_count >= nonEmpty;
+  const input = document.getElementById('editorReviewInput');
+  input.checked = !!fileInfo.reviewed;
+  input.disabled = !isComplete;
+  document.getElementById('editorReviewCheck').title = isComplete
+    ? 'Marcar como revisado'
+    : 'Termine a tradução primeiro';
+}
+
+async function toggleReviewed(fileId, reviewed) {
+  if (!fileId) return;
+  const r = await fetch(`/api/files/${fileId}/review`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reviewed }),
+  }).then(r => r.json());
+  if (r.error) {
+    alert(r.error);
+  }
+  if (currentFileId === fileId) {
+    const data = await fetch(`/api/files/${fileId}/strings`).then(r => r.json());
+    currentFileInfo = data.file;
+    updateReviewCheckbox(data.file);
+  }
+  loadFiles();
+  loadStats();
+}
+
+async function approveAllCompleted() {
+  if (!confirm('Marcar como revisados todos os arquivos que já estão 100% traduzidos?')) return;
+  const r = await fetch('/api/files/review-all', { method: 'POST' }).then(r => r.json());
+  alert(`${r.approved} arquivo(s) aprovado(s).`);
+  if (currentFileId) {
+    const data = await fetch(`/api/files/${currentFileId}/strings`).then(r => r.json());
+    currentFileInfo = data.file;
+    updateReviewCheckbox(data.file);
+  }
+  loadFiles();
+  loadStats();
 }
 
 function renderStrings(strings, fileInfo) {
@@ -852,6 +916,7 @@ function updateStatsFromObj(r) {
   document.getElementById('s-files').textContent = r.total_files.toLocaleString();
   document.getElementById('s-strings').textContent = r.total_strings.toLocaleString();
   document.getElementById('s-translated').textContent = r.translated_strings.toLocaleString();
+  document.getElementById('s-reviewed').textContent = r.reviewed_files.toLocaleString();
   const pct = r.total_strings > 0 ? r.translated_strings / r.total_strings : 0;
   const circ = document.getElementById('progressRing');
   const circumference = 2 * Math.PI * 15.9;
@@ -862,9 +927,22 @@ function updateStatsFromObj(r) {
 // ── Export current file ───────────────────────────────────────────────────────
 async function exportCurrentFile() {
   if (!currentFileId) return;
+  const resp = await fetch(`/api/files/${currentFileId}/export`);
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({}));
+    alert(err.error || 'Falha ao exportar o arquivo');
+    return;
+  }
+  const blob = await resp.blob();
+  const disposition = resp.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="?([^"]+)"?/);
+  const filename = match ? match[1] : (currentFileInfo && currentFileInfo.filename) || 'arquivo.tr2';
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = `/api/files/${currentFileId}/export`;
+  a.href = url;
+  a.download = filename;
   a.click();
+  URL.revokeObjectURL(url);
 }
 
 async function copyOriginalStrings() {

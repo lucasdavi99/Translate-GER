@@ -176,6 +176,24 @@ def api_delete_all_files():
     return jsonify({'ok': True, 'deleted': count, 'stats': stats})
 
 
+# ── Review gate ────────────────────────────────────────────────────────────────
+
+@app.route('/api/files/<int:file_id>/review', methods=['PUT'])
+def api_set_reviewed(file_id):
+    data = request.get_json()
+    reviewed = bool(data.get('reviewed', False))
+    ok = db.set_reviewed(file_id, reviewed)
+    if not ok:
+        return jsonify({'error': 'Arquivo não está 100% traduzido'}), 400
+    return jsonify({'ok': True, 'stats': db.get_stats()})
+
+
+@app.route('/api/files/review-all', methods=['POST'])
+def api_review_all():
+    approved = db.review_all_completed()
+    return jsonify({'ok': True, 'approved': approved, 'stats': db.get_stats()})
+
+
 # ── Save a translation ────────────────────────────────────────────────────────
 
 @app.route('/api/files/<int:file_id>/strings/<int:string_index>', methods=['PUT'])
@@ -312,6 +330,8 @@ def api_export_file(file_id):
     file_info = db.get_file_by_id(file_id)
     if not file_info:
         return jsonify({'error': 'Arquivo não encontrado'}), 404
+    if not db.is_file_reviewed_and_complete(file_id):
+        return jsonify({'error': 'Arquivo precisa estar 100% traduzido e revisado para exportar'}), 400
 
     if file_info['file_kind'] in ('gecv_str', 'gecv_title'):
         return _export_gecv_file(file_info)
@@ -540,9 +560,10 @@ def _do_batch_export(output_folder):
     # .qpck batch — they have their own export route and their own 'package'
     # assembly step. 'tr2' is the legacy data.qpck import; 'pres_tr2' is the
     # current bin.qpck pipeline — both share the same .tr2 injection format.
-    # Only export files that are 100% complete (empty-original strings don't count as pending)
+    # Only export files that are 100% complete AND reviewed (empty-original
+    # strings don't count as pending)
     to_export, _total = db.get_files(page=1, per_page=999999, only_completed=True,
-                                      file_kind=('tr2', 'pres_tr2'))
+                                      only_reviewed=True, file_kind=('tr2', 'pres_tr2'))
 
     with _export_lock:
         _export_state = {'running': True, 'done': 0, 'total': len(to_export), 'errors': []}
@@ -674,12 +695,17 @@ def _do_qpck_build(extraction_dir, output_qpck):
     global _qpck_build_state
 
     files, _ = db.get_files(page=1, per_page=999999, only_untranslated=False, file_kind='tr2')
-    to_inject = [f for f in files if f['translated_count'] > 0]
+    candidates = [f for f in files if f['translated_count'] > 0]
+    to_inject = [f for f in candidates if db.is_file_reviewed_and_complete(f['id'])]
+    skip_errors = [
+        f"{f['filename']}: pendente de revisão ou tradução incompleta"
+        for f in candidates if f not in to_inject
+    ]
 
     with _qpck_build_lock:
         _qpck_build_state = {
             'running': True, 'phase': 'injecting',
-            'done': 0, 'total': len(to_inject), 'errors': [],
+            'done': 0, 'total': len(to_inject), 'errors': list(skip_errors),
         }
 
     for file_info in to_inject:
@@ -875,10 +901,22 @@ def _do_pres_apply(qpck_path, out_dir):
                               if s['duration_ms_override'] is not None}
             if row_overrides:
                 duration_targets[key] = {str(row): ms for row, ms in row_overrides.items()}
-            if not finfo['translated_count'] and not row_overrides:
+
+            text_approved = db.is_file_reviewed_and_complete(finfo['id'])
+            if finfo['translated_count'] and not text_approved:
+                with _pres_lock:
+                    _pres_state['errors'].append(
+                        f"{finfo['filename']}: pendente de revisão ou tradução incompleta"
+                    )
+
+            if not (finfo['translated_count'] and text_approved) and not row_overrides:
                 continue
             path = os.path.join(out_dir, info['file'])
-            translated_by_index = {s['string_index']: s['translated'] for s in strings}
+            # Only carry translated text through when the file passed the
+            # review gate — an unreviewed file with a duration override still
+            # needs its container touched, but must keep the original text.
+            translated_by_index = ({s['string_index']: s['translated'] for s in strings}
+                                    if text_approved else {})
             orig = parse_tr2(path)
             json_data = {
                 'metadata': orig['metadata'],

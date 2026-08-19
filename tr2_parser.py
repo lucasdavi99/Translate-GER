@@ -16,32 +16,77 @@ def _pad48(text: str) -> bytes:
     return b + b'\x00' * (TABLE_NAME_SIZE - len(b))
 
 
+def _decode_one_string(col_bytes: bytes, pos: int, ctype: str, col_id: int):
+    """Decode a single null-terminated string starting at `pos`. Returns
+    (text, next_pos) where next_pos is just past the terminator."""
+    if ctype in ('UTF-16', 'UTF-16LE'):
+        end = pos
+        while not (col_bytes[end] == 0 and col_bytes[end + 1] == 0):
+            end += 2
+            if end >= len(col_bytes) - 1:
+                raise ValueError(f"Coluna {col_id}: string UTF-16 sem terminador (offset {pos:#x})")
+        text = bytes(col_bytes[pos:end]).decode('utf-16-le', errors='replace')
+        return text, end + 2
+    try:
+        end = col_bytes.index(0, pos)
+    except ValueError:
+        raise ValueError(f"Coluna {col_id}: string sem terminador nulo (offset {pos:#x})")
+    text = bytes(col_bytes[pos:end]).decode('ascii' if ctype == 'ASCII' else 'utf-8', errors='replace')
+    return text, end + 1
+
+
+CURSOR_MARKER = '￿'
+CURSOR_SCAN_WINDOW = 32  # generous upper bound; every real one seen so far is 11 chars total
+
+
+def _split_cursor_prefix(text: str) -> tuple:
+    """Some array_size>1 slots (seen so far: only sub-index 0 of
+    tutorial_text.tr2 rows) start with an opaque marker — U+FFFF, a short run
+    of bytes, U+FFFF again — before the human-readable hint text. It isn't
+    prose (the run is unprintable/control-range chars) and every sample so
+    far has the same 9-char run, so it's almost certainly an engine cursor —
+    maybe which icon to show — not translatable content. Split it off so
+    translators only see/edit the real sentence; the injector re-attaches it
+    verbatim. Returns (prefix, rest); prefix is '' when the pattern isn't
+    present, so this is a no-op for every string that doesn't start with the
+    marker."""
+    if not text.startswith(CURSOR_MARKER):
+        return '', text
+    close = text.find(CURSOR_MARKER, 1, 1 + CURSOR_SCAN_WINDOW)
+    if close == -1:
+        return '', text
+    return text[:close + 1], text[close + 1:]
+
+
 def _decode_column(col_bytes: bytes, ctype: str, array_size: int, cell_count: int, col_id: int):
-    """Parse the cells of a single string column (array_size<=1). Returns a list
-    of {'valid': bool, 'text': str}."""
+    """Parse the cells of a string column. The offset table has one entry
+    per row (cell_count offsets) regardless of array_size. For array_size<=1
+    each offset points to a single null-terminated string (dialogue/captions
+    — the common case). For array_size>1 (e.g. the 9 hint variants packed
+    into each tutorial_text row) each row's offset instead points to exactly
+    array_size null-terminated strings packed back-to-back — not a separate
+    offset per variant; an unused variant is just an empty string (two zero
+    bytes). Returns a flat list of {'valid': bool, 'text': str, 'prefix': str},
+    array_size entries per row, in row-major order. 'prefix' (see
+    _split_cursor_prefix) is only ever non-empty for array_size>1 columns —
+    single-value columns never showed this pattern, so it's left off there
+    to avoid changing anything about the well-tested common case."""
+    effective_array = array_size if array_size >= 1 else 1
     offsets = list(struct.unpack_from(f'<{cell_count}i', col_bytes, COLUMN_HEADER_SIZE))
     cells = []
     for off in offsets:
-        if off >= len(col_bytes):
+        if off <= 0 or off >= len(col_bytes):
             # IsInVaildOffset in GECV terms — no data stored for this row.
-            cells.append({'valid': False, 'text': ''})
+            cells.extend({'valid': False, 'text': '', 'prefix': ''} for _ in range(effective_array))
             continue
-        if ctype in ('UTF-16', 'UTF-16LE'):
-            end = off
-            while not (col_bytes[end] == 0 and col_bytes[end + 1] == 0):
-                end += 2
-                if end >= len(col_bytes):
-                    raise ValueError(f"Coluna {col_id}: string UTF-16 sem terminador (offset {off:#x})")
-            raw = bytes(col_bytes[off:end])
-            text = raw.decode('utf-16-le', errors='replace')
-        else:
-            try:
-                end = col_bytes.index(0, off)
-            except ValueError:
-                raise ValueError(f"Coluna {col_id}: string sem terminador nulo (offset {off:#x})")
-            raw = bytes(col_bytes[off:end])
-            text = raw.decode('ascii' if ctype == 'ASCII' else 'utf-8', errors='replace')
-        cells.append({'valid': True, 'text': text})
+        pos = off
+        for _ in range(effective_array):
+            text, pos = _decode_one_string(col_bytes, pos, ctype, col_id)
+            if effective_array > 1:
+                prefix, text = _split_cursor_prefix(text)
+            else:
+                prefix = ''
+            cells.append({'valid': True, 'text': text, 'prefix': prefix})
     return cells
 
 
@@ -125,12 +170,24 @@ def parse_tr2(filepath: str) -> dict:
         data_78_7b = bytes(col_bytes[120:124])
         cell_count = struct.unpack_from('<i', col_bytes, 124)[0]
 
-        editable = (ctype in STRING_TYPES) and array_size <= 1 and 0 <= cell_count <= 1_000_000 \
+        # array_size<=1 means one string per row (dialogue/captions — the
+        # common case). array_size>1 means each row's single offset points to
+        # that many null-terminated strings packed back-to-back (e.g.
+        # tutorial_text.tr2 has 9 hint variants per row) — the offset table
+        # itself still has exactly one entry per row either way. Capped at 64
+        # as a sanity bound — nothing seen in this game's files gets close,
+        # so a column claiming more is more likely a misread numeric/opaque
+        # column than real text.
+        effective_array = array_size if array_size >= 1 else 1
+        slot_count = cell_count * effective_array
+
+        editable = (ctype in STRING_TYPES) and 0 <= array_size <= 64 and 0 <= cell_count <= 1_000_000 \
             and COLUMN_HEADER_SIZE + cell_count * 4 <= len(col_bytes)
 
         column_entry = {
             'id': col['id'], 'magic': col['magic'], 'name': name,
             'type': ctype, 'array_size': array_size, 'cell_count': cell_count,
+            'slot_count': slot_count,
             'editable': editable, 'csize': col['csize'],
             'raw_header': {
                 'serial_left': serial_left,

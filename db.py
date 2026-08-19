@@ -79,6 +79,11 @@ def init_db():
         _migrate_add_column(conn, 'strings', 'duration_ms', "INTEGER")
         _migrate_add_column(conn, 'strings', 'duration_ms_override', "INTEGER")
 
+        # Manual review gate: a file can only be exported/injected once it is
+        # both 100% translated AND has been explicitly reviewed. Editing any
+        # of its strings clears this flag again (see update_translation).
+        _migrate_add_column(conn, 'files', 'reviewed', "INTEGER NOT NULL DEFAULT 0")
+
 
 def _migrate_add_column(conn, table, column, decl):
     cols = [row['name'] for row in conn.execute(f"PRAGMA table_info({table})")]
@@ -193,7 +198,7 @@ def _update_translated_count(conn, file_id):
     conn.execute("UPDATE files SET translated_count=? WHERE id=?", (count, file_id))
 
 
-def get_files(page=1, per_page=100, search='', only_untranslated=False, only_translatable=True, file_kind=None, only_completed=False):
+def get_files(page=1, per_page=100, search='', only_untranslated=False, only_translatable=True, file_kind=None, only_completed=False, only_reviewed=False):
     offset = (page - 1) * per_page
     conditions = []
     params = []
@@ -218,6 +223,8 @@ def get_files(page=1, per_page=100, search='', only_untranslated=False, only_tra
             "string_count > 0 AND translated_count >= "
             "(string_count - (SELECT COUNT(*) FROM strings WHERE file_id=files.id AND is_empty=1))"
         )
+    if only_reviewed:
+        conditions.append("reviewed=1")
 
     where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
 
@@ -280,6 +287,7 @@ def update_translation(file_id, string_index, translated, propagate=True):
             WHERE file_id=? AND string_index=?
         """, (translated, file_id, string_index))
         _update_translated_count(conn, file_id)
+        conn.execute("UPDATE files SET reviewed=0 WHERE id=?", (file_id,))
 
         if propagate and row and row['original']:
             propagated = _propagate(conn, row['original'], translated, origin='human')
@@ -300,6 +308,45 @@ def update_duration_override(file_id, string_index, duration_ms):
         )
 
 
+_COMPLETE_SQL = (
+    "string_count > 0 AND translated_count >= "
+    "(string_count - (SELECT COUNT(*) FROM strings WHERE file_id=files.id AND is_empty=1))"
+)
+
+
+def set_reviewed(file_id, reviewed):
+    """Mark a file reviewed/unreviewed. Marking reviewed=1 is rejected (no
+    rows affected) unless the file is already 100% translated."""
+    with get_conn() as conn:
+        if reviewed:
+            cur = conn.execute(
+                f"UPDATE files SET reviewed=1 WHERE id=? AND {_COMPLETE_SQL}",
+                (file_id,)
+            )
+        else:
+            cur = conn.execute("UPDATE files SET reviewed=0 WHERE id=?", (file_id,))
+        return cur.rowcount > 0
+
+
+def review_all_completed():
+    """Mark every 100%-translated, not-yet-reviewed file as reviewed.
+    Returns how many files were approved."""
+    with get_conn() as conn:
+        cur = conn.execute(
+            f"UPDATE files SET reviewed=1 WHERE reviewed=0 AND {_COMPLETE_SQL}"
+        )
+        return cur.rowcount
+
+
+def is_file_reviewed_and_complete(file_id):
+    with get_conn() as conn:
+        row = conn.execute(
+            f"SELECT 1 FROM files WHERE id=? AND reviewed=1 AND {_COMPLETE_SQL}",
+            (file_id,)
+        ).fetchone()
+    return row is not None
+
+
 def _propagate(conn, original, translated, origin='human', overwrite=False):
     """Fill in every other occurrence of `original`. Without `overwrite` an
     existing translation is left alone, so a bulk machine pass can never
@@ -315,6 +362,7 @@ def _propagate(conn, original, translated, origin='human', overwrite=False):
             "SELECT DISTINCT file_id FROM strings WHERE original=? AND original!=''", (original,)
         ).fetchall():
             _update_translated_count(conn, r['file_id'])
+            conn.execute("UPDATE files SET reviewed=0 WHERE id=?", (r['file_id'],))
     return affected
 
 
@@ -431,9 +479,13 @@ def get_stats():
                ))
                AND f.string_count > 0"""
         ).fetchone()[0]
+        reviewed_files = conn.execute(
+            "SELECT COUNT(*) FROM files WHERE is_translatable=1 AND reviewed=1"
+        ).fetchone()[0]
     return {
         'total_files': total_files,
         'completed_files': completed_files,
+        'reviewed_files': reviewed_files,
         'total_strings': total_strings,
         'translated_strings': translated_strings,
     }
