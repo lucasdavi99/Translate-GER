@@ -11,8 +11,6 @@ DB_PATH = os.path.join(os.path.dirname(__file__), 'translations.db')
 SOURCES = {
     'bin': ('pres_tr2',),                  # bin.qpck → .pres → BLZ4 → .tr2
     'data': ('data_tr2',),                 # data.qpck (norn_topic, showpiece)
-    'tr2': ('tr2',),                       # .tr2 avulso / qpck-extract
-    'gecv': ('gecv_str', 'gecv_title'),    # GECV_STR.bin / GECV_TITLE.bin
     'exe': ('exe_str',),                   # GER.exe (patch direto, sem o mod chinês)
 }
 
@@ -160,8 +158,9 @@ def _upsert_file(conn, filename, filepath, name_field, encoding, string_count, s
 
     file_id = conn.execute("SELECT id FROM files WHERE filename=?", (filename,)).fetchone()['id']
 
-    # Upsert strings (preserve existing translations). 'address'/'original_zh'
-    # are only meaningful for gecv_str/gecv_title files; 'duration_ms' only
+    # Upsert strings (preserve existing translations). 'address' is only
+    # meaningful for exe_str rows (GER.exe); 'original_zh' is a legacy column
+    # from the Chinese-mod import, kept so the schema stays as is; 'duration_ms' only
     # for cutscene caption_text.tr2 rows — absent (None) for everything else.
     conn.executemany("""
         INSERT INTO strings (file_id, string_index, original, is_empty, address, original_zh, duration_ms)
@@ -180,52 +179,6 @@ def _upsert_file(conn, filename, filepath, name_field, encoding, string_count, s
 
     _update_translated_count(conn, file_id)
     return file_id
-
-
-def upsert_gecv_file(filename, filepath, file_kind, strings_data, conn=None):
-    """Thin wrapper over upsert_file() for GECV_STR/GECV_TITLE imports:
-    `strings_data` entries carry 'original' (Chinese text from the mod,
-    stored as original_zh) with 'original' left blank until the harvester
-    resolves the English text for that address (see apply_harvested_originals).
-    `file_kind` is 'gecv_str' or 'gecv_title'."""
-    prepared = [
-        {'id': s['id'], 'original': '', 'address': s.get('address'), 'original_zh': s['original']}
-        for s in strings_data
-    ]
-    return upsert_file(
-        filename, filepath, name_field=file_kind, encoding='UTF-8',
-        string_count=len(prepared), strings_data=prepared,
-        is_translatable=True, file_kind=file_kind, conn=conn,
-    )
-
-
-def apply_harvested_originals(file_id, address_to_text: dict):
-    """Fill in strings.original (English) for a gecv_str file from a
-    harvester checkpoint, keyed by address. Never overwrites an original
-    that's already set — protects manual corrections and repeated imports
-    from clobbering each other."""
-    updated = 0
-    with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT string_index, address FROM strings WHERE file_id=? AND address IS NOT NULL",
-            (file_id,)
-        ).fetchall()
-        for row in rows:
-            text = address_to_text.get(row['address'])
-            if not text:
-                continue
-            # Memory holds real newline bytes; the on-disk GECV_STR.bin
-            # format (like .tr2) uses a literal '<br>' marker instead —
-            # the Chinese mod's own file follows this convention, and
-            # GECV_STR.dll's line-based parser needs the file's line
-            # structure to stay one address per physical line.
-            text = text.replace('\r\n', '<br>').replace('\n', '<br>')
-            cur = conn.execute("""
-                UPDATE strings SET original=?, is_empty=0
-                WHERE file_id=? AND string_index=? AND (original IS NULL OR original='')
-            """, (text, file_id, row['string_index']))
-            updated += cur.rowcount
-    return updated
 
 
 def _update_translated_count(conn, file_id):

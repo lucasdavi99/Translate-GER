@@ -1,7 +1,7 @@
 import struct
 import json
 import os
-from constants import MAGIC, HEADER_SIZE, COLUMN_INDEX_ENTRY_SIZE, COLUMN_HEADER_SIZE
+from constants import MAGIC, COLUMN_INDEX_ENTRY_SIZE, COLUMN_HEADER_SIZE
 from tr2_parser import parse_tr2, _pad48
 
 

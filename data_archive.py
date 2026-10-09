@@ -6,8 +6,8 @@ original: exactly 3 .tr2 entries differ in size, all of this shape.
 
 Unlike bin.qpck's locale tables, entries here carry no language tag in their
 own metadata — data.qpck just has one raw .tr2 per language, back to back,
-identified only by content. lang_detect (already used elsewhere for import
-filtering) picks out the English copy of each table.
+identified only by content. _looks_english() picks out the English copy of
+each table.
 """
 import os
 
@@ -25,8 +25,8 @@ _CJK_RE = re.compile(
 
 
 def _looks_english(strings_data: list) -> bool:
-    """lang_detect.is_english() samples the table's first strings in file
-    order, but norn_topic/showpiece open with short proper nouns ('Kanon
+    """A plain language check on the table's first strings in file order
+    fails here: norn_topic/showpiece open with short proper nouns ('Kanon
     Daiba', 'R&D') that get misclassified with high confidence. Sampling only
     long strings mostly fixes that, except showpiece keeps song titles
     ('No Way Back -Out of My Way-') untranslated in every language — a handful
@@ -139,11 +139,9 @@ def load_manifest(out_dir: str) -> dict:
 
 def apply(qpck_path: str, out_dir: str, keys=None, progress_cb=None) -> dict:
     """Patch translated tables straight back into data.qpck. These entries
-    are plain .tr2 (no BLZ4 wrapper), so this only needs tr2_injector +
-    qpck_archive.patch_entries — no container relocation."""
-    from tr2_injector import inject_tr2
+    are plain .tr2 (no BLZ4 wrapper) already translated in out_dir, so this
+    only needs qpck_archive.patch_entries — no container relocation."""
     from validators import check_structure, verify_roundtrip
-    import tempfile
 
     manifest = load_manifest(out_dir)
     selected = {k: v for k, v in manifest.items() if keys is None or k in keys}

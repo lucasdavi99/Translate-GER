@@ -45,8 +45,6 @@
   .src-tag { font-size: 0.6rem; font-weight: 700; padding: 0 5px; border-radius: 3px; border: 1px solid var(--src-color); color: var(--src-color); text-transform: uppercase; letter-spacing: 0.03em; }
   .src-bin  { --src-color: #60a5fa; }
   .src-data { --src-color: #f59e0b; }
-  .src-tr2  { --src-color: #a78bfa; }
-  .src-gecv { --src-color: #34d399; }
   .src-exe { --src-color: #f472b6; }
 
   /* ── Layout ── */
@@ -170,18 +168,7 @@
   <button class="btn" onclick="openPresExtractModal()">🎮 Extrair do bin.qpck</button>
   <button class="btn" onclick="openMtModal()">🌐 Traduzir automaticamente</button>
   <button class="btn btn-success" onclick="openPresApplyModal()">🚀 Aplicar no jogo</button>
-  <details style="position:relative">
-    <summary class="btn" style="list-style:none">⋯ Outros</summary>
-    <div style="position:absolute; right:0; top:110%; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:8px; display:flex; flex-direction:column; gap:6px; z-index:50; white-space:nowrap">
-      <button class="btn" onclick="approveAllCompleted()">✅ Aprovar todos os 100%</button>
-      <button class="btn" onclick="openGecvImportModal()">📝 Importar GECV_STR/TITLE</button>
-      <button class="btn" onclick="openPackageModal()">🎁 Montar pacote final</button>
-      <button class="btn" onclick="openImportModal()">📂 Importar pasta .tr2</button>
-      <button class="btn" onclick="openExportModal()">💾 Exportar .tr2</button>
-      <button class="btn" onclick="openQpckExtractModal()">📦 Extrair de .qpck</button>
-      <button class="btn" onclick="openQpckBuildModal()">🛠️ Recompilar .qpck</button>
-    </div>
-  </details>
+  <button class="btn" onclick="approveAllCompleted()">✅ Aprovar todos os 100%</button>
 </header>
 
 <nav class="source-tabs" id="sourceTabs"></nav>
@@ -214,7 +201,7 @@
   <div class="main" id="mainArea">
     <div class="no-file" id="noFile">
       <h2>Selecione um arquivo</h2>
-      <p>Importe uma pasta de arquivos .tr2 e clique em um arquivo para traduzir.</p>
+      <p>Clique em um arquivo à esquerda para traduzir.</p>
       <p style="font-size:0.8rem; margin-top:8px"><kbd>Tab</kbd> avança para a próxima string &nbsp; <kbd>Shift+Tab</kbd> volta</p>
     </div>
     <div style="display:none; flex-direction:column; height:100%; overflow:hidden;" id="editorArea">
@@ -226,137 +213,9 @@
           <input type="checkbox" id="editorReviewInput" onclick="toggleReviewed(currentFileId, this.checked)">
           Revisado
         </label>
-        <button class="btn" onclick="exportCurrentFile()" title="Baixar .tr2 traduzido">⬇ Exportar este arquivo</button>
         <button class="btn" id="btnCopyOriginals" onclick="copyOriginalStrings()" title="Copiar todas as falas originais deste arquivo">📋 Copiar originais</button>
       </div>
       <div class="string-list" id="stringList"></div>
-    </div>
-  </div>
-</div>
-
-<!-- Import Modal -->
-<div class="modal-overlay hidden" id="importModal">
-  <div class="modal">
-    <h3>📂 Importar arquivos .tr2</h3>
-    <p style="font-size:0.82rem; color:var(--text-dim)">Selecione a pasta que contém os arquivos .tr2. Traduções existentes no banco serão preservadas.</p>
-
-    <!-- File Picker Button -->
-    <div style="display: flex; gap: 8px; align-items: center;">
-      <input type="file" id="folderInput" webkitdirectory mozdirectory multiple style="display: none;">
-      <button class="btn btn-success" style="flex: 1;" onclick="document.getElementById('folderInput').click()">Selecionar pasta...</button>
-      <span id="folderSelected" style="font-size: 0.82rem; color: var(--text-dim); flex: 1; text-align: right;">Nenhuma pasta selecionada</span>
-    </div>
-
-    <!-- Fallback text input for manual path -->
-    <details style="font-size: 0.78rem; color: var(--text-dim);">
-      <summary style="cursor: pointer;">Inserir caminho manualmente</summary>
-      <input type="text" id="importFolder" placeholder="/home/usuario/Jogo/arquivos-tr2" style="margin-top: 8px;">
-    </details>
-
-    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; color:var(--text-dim); margin-top: 4px;">
-      <input type="checkbox" id="importOnlyEnglish">
-      Importar somente arquivos detectados como inglês
-    </label>
-
-    <div id="importProgress" class="progress-section" style="display:none">
-      <div class="progress-bar-wrap"><div class="progress-bar-fill" id="importBar" style="width:0%"></div></div>
-      <div class="progress-text" id="importText">0 / 0</div>
-      <div class="error-list" id="importErrors"></div>
-    </div>
-    <div class="row">
-      <button class="btn" onclick="closeImportModal()">Cancelar</button>
-      <button class="btn btn-success" id="btnStartImport" onclick="startImport()">Importar</button>
-    </div>
-  </div>
-</div>
-
-<!-- Export Modal -->
-<div class="modal-overlay hidden" id="exportModal">
-  <div class="modal">
-    <h3>💾 Exportar arquivos traduzidos</h3>
-    <p style="font-size:0.82rem; color:var(--text-dim)">Exporta todos os arquivos marcados como revisados para a pasta de saída.</p>
-
-    <label style="font-size: 0.82rem; color: var(--text-dim); display:block; margin-bottom:4px">Pasta de saída</label>
-    <div style="display:flex; gap:8px;">
-      <input type="text" id="exportFolder" placeholder="C:\Users\voce\Jogo\traduzidos" style="flex:1">
-      <button class="btn" onclick="browseInto('exportFolder', 'folder')">Escolher...</button>
-    </div>
-    <p style="font-size: 0.72rem; color: var(--text-dim); margin-top:4px">A pasta pode estar vazia — será criada se não existir.</p>
-
-    <div id="exportProgress" class="progress-section" style="display:none">
-      <div class="progress-bar-wrap"><div class="progress-bar-fill" id="exportBar" style="width:0%"></div></div>
-      <div class="progress-text" id="exportText">0 / 0</div>
-      <div class="error-list" id="exportErrors"></div>
-    </div>
-    <div class="row">
-      <button class="btn" onclick="closeExportModal()">Fechar</button>
-      <button class="btn btn-success" id="btnStartExport" onclick="startBatchExport()">Exportar tudo</button>
-    </div>
-  </div>
-</div>
-
-<!-- Qpck Extract Modal -->
-<div class="modal-overlay hidden" id="qpckExtractModal">
-  <div class="modal">
-    <h3>📦 Extrair arquivos de um .qpck</h3>
-    <p style="font-size:0.82rem; color:var(--text-dim)">
-      O jogo guarda os textos dentro de containers <code>.qpck</code> (ex.: <code>data.qpck</code>) —
-      não existe pasta <code>data/text</code> solta. Isto extrai <strong>todos</strong> os arquivos do
-      container (não só os .tr2) para uma pasta; ao terminar, os .tr2 encontrados são importados
-      automaticamente para tradução. Pode ocupar vários GB em disco.
-    </p>
-    <label style="font-size:0.78rem; color:var(--text-dim)">Caminho do .qpck</label>
-    <div style="display:flex; gap:8px;">
-      <input type="text" id="qpckExtractPath" placeholder="C:\...\GOD EATER RESURRECTION\data.qpck" style="flex:1">
-      <button class="btn" onclick="browseInto('qpckExtractPath', 'qpck-open')">Escolher...</button>
-    </div>
-    <label style="font-size:0.78rem; color:var(--text-dim)">Pasta de saída</label>
-    <div style="display:flex; gap:8px;">
-      <input type="text" id="qpckExtractOutput" placeholder="C:\...\data_extraido" style="flex:1">
-      <button class="btn" onclick="browseInto('qpckExtractOutput', 'folder')">Escolher...</button>
-    </div>
-
-    <div id="qpckExtractProgress" class="progress-section" style="display:none">
-      <div class="progress-bar-wrap"><div class="progress-bar-fill" id="qpckExtractBar" style="width:0%"></div></div>
-      <div class="progress-text" id="qpckExtractText">0 / 0</div>
-      <div class="error-list" id="qpckExtractErrors"></div>
-    </div>
-    <div class="row">
-      <button class="btn" onclick="closeQpckExtractModal()">Fechar</button>
-      <button class="btn btn-success" id="btnStartQpckExtract" onclick="startQpckExtract()">Extrair</button>
-    </div>
-  </div>
-</div>
-
-<!-- Qpck Build Modal -->
-<div class="modal-overlay hidden" id="qpckBuildModal">
-  <div class="modal">
-    <h3>🛠️ Recompilar .qpck</h3>
-    <p style="font-size:0.82rem; color:var(--text-dim)">
-      Grava as traduções salvas de volta nos arquivos .tr2 dentro da pasta de extração e monta um
-      <strong>novo</strong> arquivo <code>.qpck</code> no destino indicado — o original nunca é
-      alterado. Depois de testar o resultado no jogo, substitua manualmente o <code>.qpck</code> da
-      pasta do jogo (mantendo backup).
-    </p>
-    <label style="font-size:0.78rem; color:var(--text-dim)">Pasta de extração (a mesma usada em "Extrair de .qpck")</label>
-    <div style="display:flex; gap:8px;">
-      <input type="text" id="qpckBuildFolder" placeholder="C:\...\data_extraido" style="flex:1">
-      <button class="btn" onclick="browseInto('qpckBuildFolder', 'folder')">Escolher...</button>
-    </div>
-    <label style="font-size:0.78rem; color:var(--text-dim)">Arquivo .qpck de saída</label>
-    <div style="display:flex; gap:8px;">
-      <input type="text" id="qpckBuildOutput" placeholder="C:\...\data_ptbr.qpck" style="flex:1">
-      <button class="btn" onclick="browseInto('qpckBuildOutput', 'qpck-save')">Escolher...</button>
-    </div>
-
-    <div id="qpckBuildProgress" class="progress-section" style="display:none">
-      <div class="progress-bar-wrap"><div class="progress-bar-fill" id="qpckBuildBar" style="width:0%"></div></div>
-      <div class="progress-text" id="qpckBuildText">0 / 0</div>
-      <div class="error-list" id="qpckBuildErrors"></div>
-    </div>
-    <div class="row">
-      <button class="btn" onclick="closeQpckBuildModal()">Fechar</button>
-      <button class="btn btn-success" id="btnStartQpckBuild" onclick="startQpckBuild()">Recompilar</button>
     </div>
   </div>
 </div>
@@ -403,7 +262,7 @@
       <button class="btn src-data" id="btnApplyTargetData" onclick="setApplyTarget('data')">data.qpck</button>
     </div>
     <p id="applyOtherSourceNote" class="hidden" style="font-size:0.78rem; color:var(--yellow)">
-      Arquivos .tr2 avulsos e GECV não são gravados por aqui — use 💾 Exportar .tr2 ou 🎁 Montar pacote final.
+      O texto do GER.exe não é gravado por aqui — use <code>main.py exe-apply</code> (ou o instalador do mod).
     </p>
     <p style="font-size:0.82rem; color:var(--text-dim)">
       Grava as traduções da aba <strong id="applyTargetName">bin.qpck</strong> de volta no
@@ -472,79 +331,6 @@
   </div>
 </div>
 
-<!-- GECV Import Modal -->
-<div class="modal-overlay hidden" id="gecvImportModal">
-  <div class="modal">
-    <h3>📝 Importar GECV_STR.bin / GECV_TITLE.bin</h3>
-    <p style="font-size:0.82rem; color:var(--text-dim)">
-      É isto (não o <code>.qpck</code>) que o jogo lê em tempo real — via o proxy <code>dinput8.dll</code>
-      do mod chinês. O texto chinês fica guardado como referência; o original em inglês precisa ser
-      preenchido separadamente com o <code>gecv_harvester.py</code> (rode
-      <code>python3 gecv_harvester.py GECV_STR.bin checkpoint.json</code> com o jogo em inglês, sem mod,
-      aberto) e importado abaixo.
-    </p>
-    <label style="font-size:0.78rem; color:var(--text-dim)">GECV_STR.bin (opcional)</label>
-    <div style="display:flex; gap:8px;">
-      <input type="text" id="gecvStrPath" placeholder="C:\...\CE_DATA\GE1\GECV_STR.bin" style="flex:1">
-      <button class="btn" onclick="browseInto('gecvStrPath', 'gecv-str-open')">Escolher...</button>
-    </div>
-    <label style="font-size:0.78rem; color:var(--text-dim)">GECV_TITLE.bin (opcional)</label>
-    <div style="display:flex; gap:8px;">
-      <input type="text" id="gecvTitlePath" placeholder="C:\...\CE_DATA\GE1\GECV_TITLE.bin" style="flex:1">
-      <button class="btn" onclick="browseInto('gecvTitlePath', 'gecv-title-open')">Escolher...</button>
-    </div>
-    <div class="row">
-      <button class="btn" onclick="closeGecvImportModal()">Fechar</button>
-      <button class="btn btn-success" id="btnStartGecvImport" onclick="startGecvImport()">Importar</button>
-    </div>
-
-    <hr style="border-color:var(--border); width:100%">
-
-    <label style="font-size:0.78rem; color:var(--text-dim)">Checkpoint do harvester (originais em inglês)</label>
-    <div style="display:flex; gap:8px;">
-      <input type="text" id="gecvCheckpointPath" placeholder="C:\...\checkpoint.json" style="flex:1">
-      <button class="btn" onclick="browseInto('gecvCheckpointPath', 'checkpoint-open')">Escolher...</button>
-    </div>
-    <div class="row">
-      <button class="btn btn-success" id="btnStartHarvestImport" onclick="startHarvestImport()">Aplicar originais</button>
-    </div>
-    <div id="gecvImportResult" style="font-size:0.8rem; color:var(--text-dim)"></div>
-  </div>
-</div>
-
-<!-- Package Modal -->
-<div class="modal-overlay hidden" id="packageModal">
-  <div class="modal">
-    <h3>🎁 Montar pacote final</h3>
-    <p style="font-size:0.82rem; color:var(--text-dim)">
-      Monta uma pasta pronta para colar na instalação do jogo: copia <code>dinput8.dll</code> +
-      <code>CE_DATA</code> (DLLs e patches binários) da pasta do mod chinês sem alteração, e gera
-      <code>GECV_STR.bin</code>/<code>GECV_TITLE.bin</code> com as traduções PT-BR salvas
-      (traduzido → inglês original → chinês, nessa ordem de prioridade).
-    </p>
-    <label style="font-size:0.78rem; color:var(--text-dim)">Pasta do mod chinês original</label>
-    <div style="display:flex; gap:8px;">
-      <input type="text" id="packageModSource" placeholder="C:\...\Chinese Translation for GER..." style="flex:1">
-      <button class="btn" onclick="browseInto('packageModSource', 'mod-source-folder')">Escolher...</button>
-    </div>
-    <label style="font-size:0.78rem; color:var(--text-dim)">Pasta de saída</label>
-    <div style="display:flex; gap:8px;">
-      <input type="text" id="packageOutput" placeholder="C:\...\pacote_ptbr" style="flex:1">
-      <button class="btn" onclick="browseInto('packageOutput', 'folder')">Escolher...</button>
-    </div>
-
-    <div id="packageProgress" class="progress-section" style="display:none">
-      <div class="progress-bar-wrap"><div class="progress-bar-fill" id="packageBar" style="width:0%"></div></div>
-      <div class="progress-text" id="packageText">0 / 0</div>
-      <div class="error-list" id="packageErrors"></div>
-    </div>
-    <div class="row">
-      <button class="btn" onclick="closePackageModal()">Fechar</button>
-      <button class="btn btn-success" id="btnStartPackage" onclick="startPackage()">Montar</button>
-    </div>
-  </div>
-</div>
-
 <script>
 // ── State ────────────────────────────────────────────────────────────────────
 let currentPage = 1;
@@ -558,8 +344,6 @@ let searchTimer = null;
 let currentFileId = null;
 let currentFileInfo = null;
 let currentStrings = [];
-let importPollTimer = null;
-let exportPollTimer = null;
 let saveTimers = {};
 
 // ── Source tabs ───────────────────────────────────────────────────────────────
@@ -569,8 +353,6 @@ const SOURCES = [
   { key: 'all',  label: 'Todos',     hint: 'Todas as origens' },
   { key: 'bin',  label: 'bin.qpck',  hint: 'Menus, diálogos, legendas, tutoriais (.pres → .tr2)', kinds: ['pres_tr2'] },
   { key: 'data', label: 'data.qpck', hint: 'NORN (e-mails, perfis, Aragami) e showpiece', kinds: ['data_tr2'] },
-  { key: 'tr2',  label: '.tr2 avulso', hint: 'Arquivos .tr2 importados de pasta / qpck-extract', kinds: ['tr2'] },
-  { key: 'gecv', label: 'GECV',      hint: 'GECV_STR.bin / GECV_TITLE.bin (texto do executável)', kinds: ['gecv_str', 'gecv_title'] },
   { key: 'exe',  label: 'GER.exe',   hint: 'Texto embutido no GER.exe (menu inicial, opções, dicas de rodapé) — aplicar com main.py exe-apply', kinds: ['exe_str'] },
 ];
 
@@ -958,13 +740,6 @@ async function approveAllCompleted() {
 
 function renderStrings(strings, fileInfo) {
   const list = document.getElementById('stringList');
-  // Only GECV_STR.bin files (file_kind 'gecv_str'/'gecv_title') carry a fixed
-  // address and a Chinese reference. pres_tr2 files (bin.qpck) are plain
-  // English .tr2 tables like the old 'tr2' kind — they just don't come from
-  // data.qpck. Treating them the same as GECV_STR here made a genuinely empty
-  // string (e.g. a silent beat in a cutscene) show as "English pending —
-  // see Chinese ref", a reference that never existed for that file.
-  const showGecvMeta = fileInfo.file_kind === 'gecv_str' || fileInfo.file_kind === 'gecv_title';
   // Cutscene subtitle rows (bin.qpck caption_text.tr2) carry a per-line
   // display duration in Event.scr — see event_scr.py. Editable here as a
   // manual override; leaving it blank keeps the studio's original timing.
@@ -973,14 +748,7 @@ function renderStrings(strings, fileInfo) {
   list.innerHTML = strings.map((s, idx) => {
     const originalHtml = escapeHtml(s.original || '').replace(/(&lt;br&gt;|&lt;\/?b&gt;|&lt;\/?i&gt;)/gi,
       m => `<span class="tag">${m}</span>`);
-    const isEmpty = s.original === '' && !showGecvMeta;
-    const pendingOriginal = showGecvMeta && !s.original;
-    const gecvMeta = showGecvMeta ? `<div class="file-meta" style="margin-bottom:4px">
-        ${s.address ? `<span class="pill pill-empty">endereço ${escapeHtml(s.address)}</span>` : ''}
-        ${pendingOriginal && s.original_zh ? '<span class="pill pill-partial">inglês ainda não resolvido — use a ref. em chinês</span>' : ''}
-      </div>` : '';
-    const zhRef = showGecvMeta && s.original_zh
-      ? `<p style="margin-top:6px; color:var(--accent2); font-size:0.75rem">ref. chinês: ${escapeHtml(s.original_zh)}</p>` : '';
+    const isEmpty = s.original === '';
     const needsReview = s.origin === 'mt';
     const durationHtml = showDuration ? `
       <div class="str-duration">
@@ -997,7 +765,7 @@ function renderStrings(strings, fileInfo) {
       </div>` : '';
     return `<div class="string-row${s.translated ? ' translated' : ''}${isEmpty ? ' empty-row' : ''}${needsReview ? ' mt-row' : ''}" id="row-${s.string_index}">
       <div class="str-idx">${s.string_index}${needsReview ? '<br><span class="mt-tag" title="Tradução automática ainda não revisada">MT</span>' : ''}</div>
-      <div class="str-original">${gecvMeta}<p>${isEmpty ? '<em>(sem original em inglês)</em>' : (pendingOriginal ? '<em>(inglês pendente — veja a ref. em chinês)</em>' : originalHtml)}</p>${zhRef}</div>
+      <div class="str-original"><p>${isEmpty ? '<em>(sem original em inglês)</em>' : originalHtml}</p></div>
       <div class="str-translated">
         <textarea
           id="ta-${s.string_index}"
@@ -1083,27 +851,6 @@ function updateStatsFromObj(r) {
   circ.style.strokeDashoffset = circumference * (1 - pct);
 }
 
-// ── Export current file ───────────────────────────────────────────────────────
-async function exportCurrentFile() {
-  if (!currentFileId) return;
-  const resp = await fetch(`/api/files/${currentFileId}/export`);
-  if (!resp.ok) {
-    const err = await resp.json().catch(() => ({}));
-    alert(err.error || 'Falha ao exportar o arquivo');
-    return;
-  }
-  const blob = await resp.blob();
-  const disposition = resp.headers.get('Content-Disposition') || '';
-  const match = disposition.match(/filename="?([^"]+)"?/);
-  const filename = match ? match[1] : (currentFileInfo && currentFileInfo.filename) || 'arquivo.tr2';
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 async function copyOriginalStrings() {
   if (!currentStrings.length) return;
   const text = currentStrings
@@ -1132,209 +879,6 @@ async function copyOriginalStrings() {
   setTimeout(() => { btn.textContent = original; }, 1500);
 }
 
-// ── Import Modal ──────────────────────────────────────────────────────────────
-function openImportModal() {
-  document.getElementById('importModal').classList.remove('hidden');
-  document.getElementById('importProgress').style.display = 'none';
-  document.getElementById('btnStartImport').disabled = false;
-  document.getElementById('importErrors').textContent = '';
-  document.getElementById('folderInput').value = '';
-  document.getElementById('folderSelected').textContent = 'Nenhuma pasta selecionada';
-  document.getElementById('importFolder').value = '';
-}
-function closeImportModal() {
-  if (importPollTimer) clearInterval(importPollTimer);
-  document.getElementById('importModal').classList.add('hidden');
-  loadFiles();
-  loadStats();
-}
-
-// Handle folder selection from file picker
-document.addEventListener('DOMContentLoaded', () => {
-  const folderInput = document.getElementById('folderInput');
-  if (folderInput) {
-    folderInput.addEventListener('change', () => {
-      const files = folderInput.files;
-      if (files.length > 0) {
-        // Extract the folder name from the first file's webkitRelativePath
-        const firstFile = files[0];
-        let folderName = 'Pasta selecionada';
-        if (firstFile.webkitRelativePath) {
-          const pathParts = firstFile.webkitRelativePath.split('/');
-          folderName = pathParts[0] || 'Pasta selecionada';
-        }
-        // Count .tr2 files
-        const tr2Count = Array.from(files).filter(f => f.name.endsWith('.tr2')).length;
-        document.getElementById('folderSelected').textContent = `📁 ${folderName} (${tr2Count} .tr2 arquivo(s))`;
-      }
-    });
-  }
-});
-
-async function startImport() {
-  const folderInput = document.getElementById('folderInput');
-
-  // Try to use folder from file picker first
-  if (folderInput && folderInput.files.length > 0) {
-    // Get all .tr2 files from the selection
-    const tr2Files = Array.from(folderInput.files).filter(f => f.name.endsWith('.tr2'));
-
-    if (tr2Files.length === 0) {
-      alert('Nenhum arquivo .tr2 encontrado na pasta selecionada');
-      return;
-    }
-
-    // Create FormData with the selected files
-    const formData = new FormData();
-    tr2Files.forEach(file => {
-      formData.append('files', file);
-    });
-    formData.append('only_english', document.getElementById('importOnlyEnglish').checked);
-
-    // Use direct file upload instead of folder path
-    await startImportFromFiles(formData);
-  } else {
-    // Fallback to manual path input
-    const folder = document.getElementById('importFolder').value.trim();
-    if (!folder) {
-      alert('Selecione uma pasta ou informe um caminho manualmente');
-      return;
-    }
-    await startImportFromPath(folder);
-  }
-}
-
-async function startImportFromPath(folder) {
-  document.getElementById('btnStartImport').disabled = true;
-  document.getElementById('importProgress').style.display = 'flex';
-
-  const only_english = document.getElementById('importOnlyEnglish').checked;
-
-  const r = await fetch('/api/import', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ folder, only_english }),
-  }).then(r => r.json());
-
-  if (r.error) { alert(r.error); document.getElementById('btnStartImport').disabled = false; return; }
-
-  importPollTimer = setInterval(pollImport, 500);
-}
-
-function startImportFromFiles(formData) {
-  document.getElementById('btnStartImport').disabled = true;
-  document.getElementById('importProgress').style.display = 'flex';
-  document.getElementById('importBar').style.width = '0%';
-  document.getElementById('importText').textContent = 'Enviando arquivos... 0%';
-
-  return new Promise((resolve) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/import/files');
-
-    xhr.upload.addEventListener('progress', (e) => {
-      if (e.lengthComputable) {
-        const pct = (e.loaded / e.total * 100).toFixed(1);
-        document.getElementById('importBar').style.width = pct + '%';
-        document.getElementById('importText').textContent = `Enviando arquivos... ${pct}%`;
-      }
-    });
-
-    xhr.onload = () => {
-      let r;
-      try { r = JSON.parse(xhr.responseText); } catch (e) { r = { error: 'Resposta inválida do servidor' }; }
-      if (r.error) {
-        alert(r.error);
-        document.getElementById('btnStartImport').disabled = false;
-        resolve();
-        return;
-      }
-      document.getElementById('importText').textContent = 'Processando arquivos...';
-      importPollTimer = setInterval(pollImport, 500);
-      resolve();
-    };
-
-    xhr.onerror = () => {
-      alert('Falha ao enviar os arquivos');
-      document.getElementById('btnStartImport').disabled = false;
-      resolve();
-    };
-
-    xhr.send(formData);
-  });
-}
-
-async function pollImport() {
-  const s = await fetch('/api/import/status').then(r => r.json());
-  const pct = s.total > 0 ? (s.done / s.total * 100).toFixed(1) : 0;
-  document.getElementById('importBar').style.width = pct + '%';
-  document.getElementById('importText').textContent =
-    `${s.done.toLocaleString()} / ${s.total.toLocaleString()} arquivos`;
-  if (s.errors.length) {
-    document.getElementById('importErrors').textContent = s.errors.slice(-5).join('\n');
-  }
-  if (!s.running) {
-    clearInterval(importPollTimer);
-    const extras = [];
-    if (s.skipped) extras.push(`${s.skipped} pulados por idioma`);
-    if (s.errors.length) extras.push(`${s.errors.length} erros`);
-    document.getElementById('importText').textContent =
-      `Concluído: ${s.done.toLocaleString()} arquivos${extras.length ? ` (${extras.join(', ')})` : ''}`;
-    loadFiles();
-    loadStats();
-  }
-}
-
-// ── Export Modal ──────────────────────────────────────────────────────────────
-function openExportModal() {
-  document.getElementById('exportModal').classList.remove('hidden');
-  document.getElementById('exportProgress').style.display = 'none';
-  document.getElementById('btnStartExport').disabled = false;
-  document.getElementById('exportErrors').textContent = '';
-  document.getElementById('exportFolder').value = '';
-}
-function closeExportModal() {
-  if (exportPollTimer) clearInterval(exportPollTimer);
-  document.getElementById('exportModal').classList.add('hidden');
-}
-
-async function startBatchExport() {
-  const folder = document.getElementById('exportFolder').value.trim();
-
-  if (!folder) {
-    alert('Selecione uma pasta ou informe um caminho manualmente');
-    return;
-  }
-
-  document.getElementById('btnStartExport').disabled = true;
-  document.getElementById('exportProgress').style.display = 'flex';
-
-  const r = await fetch('/api/export/batch', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ output_folder: folder }),
-  }).then(r => r.json());
-
-  if (r.error) { alert(r.error); document.getElementById('btnStartExport').disabled = false; return; }
-
-  exportPollTimer = setInterval(pollExport, 500);
-}
-
-async function pollExport() {
-  const s = await fetch('/api/export/status').then(r => r.json());
-  const pct = s.total > 0 ? (s.done / s.total * 100).toFixed(1) : 0;
-  document.getElementById('exportBar').style.width = pct + '%';
-  document.getElementById('exportText').textContent =
-    `${s.done.toLocaleString()} / ${s.total.toLocaleString()} arquivos`;
-  if (s.errors.length) {
-    document.getElementById('exportErrors').textContent = s.errors.slice(-5).join('\n');
-  }
-  if (!s.running) {
-    clearInterval(exportPollTimer);
-    document.getElementById('exportText').textContent =
-      `Concluído: ${s.done.toLocaleString()} arquivos${s.errors.length ? ` (${s.errors.length} erros)` : ''}`;
-  }
-}
-
 // ── Native path pickers ─────────────────────────────────────────────────────────
 async function browseInto(inputId, kind) {
   const input = document.getElementById(inputId);
@@ -1347,115 +891,6 @@ async function browseInto(inputId, kind) {
     alert('Não foi possível abrir o seletor de arquivos: ' + e);
   } finally {
     btn.disabled = false;
-  }
-}
-
-// ── Qpck Extract Modal ─────────────────────────────────────────────────────────
-let qpckExtractPollTimer = null;
-
-function openQpckExtractModal() {
-  document.getElementById('qpckExtractModal').classList.remove('hidden');
-  document.getElementById('qpckExtractProgress').style.display = 'none';
-  document.getElementById('btnStartQpckExtract').disabled = false;
-  document.getElementById('qpckExtractErrors').textContent = '';
-}
-function closeQpckExtractModal() {
-  if (qpckExtractPollTimer) clearInterval(qpckExtractPollTimer);
-  document.getElementById('qpckExtractModal').classList.add('hidden');
-  loadFiles();
-  loadStats();
-}
-
-async function startQpckExtract() {
-  const qpck_path = document.getElementById('qpckExtractPath').value.trim();
-  const output_dir = document.getElementById('qpckExtractOutput').value.trim();
-  if (!qpck_path || !output_dir) {
-    alert('Informe o caminho do .qpck e a pasta de saída');
-    return;
-  }
-
-  document.getElementById('btnStartQpckExtract').disabled = true;
-  document.getElementById('qpckExtractProgress').style.display = 'flex';
-
-  const r = await fetch('/api/qpck/extract', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ qpck_path, output_dir }),
-  }).then(r => r.json());
-
-  if (r.error) { alert(r.error); document.getElementById('btnStartQpckExtract').disabled = false; return; }
-
-  qpckExtractPollTimer = setInterval(pollQpckExtract, 500);
-}
-
-async function pollQpckExtract() {
-  const s = await fetch('/api/qpck/extract/status').then(r => r.json());
-  const pct = s.total > 0 ? (s.done / s.total * 100).toFixed(1) : 0;
-  document.getElementById('qpckExtractBar').style.width = pct + '%';
-  document.getElementById('qpckExtractText').textContent =
-    `${s.done.toLocaleString()} / ${s.total.toLocaleString()} arquivos`;
-  if (s.errors.length) {
-    document.getElementById('qpckExtractErrors').textContent = s.errors.slice(-5).join('\n');
-  }
-  if (!s.running) {
-    clearInterval(qpckExtractPollTimer);
-    document.getElementById('qpckExtractText').textContent =
-      `Concluído: ${s.done.toLocaleString()} arquivos (${(s.tr2_count || 0).toLocaleString()} .tr2)${s.errors.length ? ` — ${s.errors.length} erro(s)` : ''}`;
-    loadFiles();
-    loadStats();
-  }
-}
-
-// ── Qpck Build Modal ───────────────────────────────────────────────────────────
-let qpckBuildPollTimer = null;
-
-function openQpckBuildModal() {
-  document.getElementById('qpckBuildModal').classList.remove('hidden');
-  document.getElementById('qpckBuildProgress').style.display = 'none';
-  document.getElementById('btnStartQpckBuild').disabled = false;
-  document.getElementById('qpckBuildErrors').textContent = '';
-}
-function closeQpckBuildModal() {
-  if (qpckBuildPollTimer) clearInterval(qpckBuildPollTimer);
-  document.getElementById('qpckBuildModal').classList.add('hidden');
-}
-
-async function startQpckBuild() {
-  const extraction_dir = document.getElementById('qpckBuildFolder').value.trim();
-  const output_qpck = document.getElementById('qpckBuildOutput').value.trim();
-  if (!extraction_dir || !output_qpck) {
-    alert('Informe a pasta de extração e o caminho de saída do .qpck');
-    return;
-  }
-
-  document.getElementById('btnStartQpckBuild').disabled = true;
-  document.getElementById('qpckBuildProgress').style.display = 'flex';
-
-  const r = await fetch('/api/qpck/build', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ extraction_dir, output_qpck }),
-  }).then(r => r.json());
-
-  if (r.error) { alert(r.error); document.getElementById('btnStartQpckBuild').disabled = false; return; }
-
-  qpckBuildPollTimer = setInterval(pollQpckBuild, 500);
-}
-
-async function pollQpckBuild() {
-  const s = await fetch('/api/qpck/build/status').then(r => r.json());
-  const pct = s.total > 0 ? (s.done / s.total * 100).toFixed(1) : 0;
-  document.getElementById('qpckBuildBar').style.width = pct + '%';
-  const phaseLabel = s.phase === 'building' ? 'Montando .qpck' : 'Gravando traduções';
-  document.getElementById('qpckBuildText').textContent =
-    `${phaseLabel}: ${s.done.toLocaleString()} / ${s.total.toLocaleString()}`;
-  if (s.errors.length) {
-    document.getElementById('qpckBuildErrors').textContent = s.errors.slice(-5).join('\n');
-  }
-  if (!s.running) {
-    clearInterval(qpckBuildPollTimer);
-    document.getElementById('qpckBuildText').textContent =
-      `Concluído${s.errors.length ? ` — ${s.errors.length} erro(s)` : ''}`;
   }
 }
 
@@ -1548,7 +983,7 @@ function openPresApplyModal() {
   const o = document.getElementById('presOutDir').value.trim();
   if (q && !applyPaths.bin.qpck) applyPaths.bin.qpck = q;
   if (o && !applyPaths.bin.dir) applyPaths.bin.dir = o;
-  document.getElementById('applyOtherSourceNote').classList.toggle('hidden', !['tr2', 'gecv'].includes(sourceTab));
+  document.getElementById('applyOtherSourceNote').classList.toggle('hidden', sourceTab !== 'exe');
   applyTarget = sourceTab === 'data' ? 'data' : 'bin';
   setApplyTarget(applyTarget);
 }
@@ -1723,113 +1158,6 @@ async function pollMt() {
   }
 }
 
-// ── GECV Import Modal ──────────────────────────────────────────────────────────
-function openGecvImportModal() {
-  document.getElementById('gecvImportModal').classList.remove('hidden');
-  document.getElementById('btnStartGecvImport').disabled = false;
-  document.getElementById('gecvStrPath').value = '';
-  document.getElementById('gecvTitlePath').value = '';
-  document.getElementById('gecvCheckpointPath').value = '';
-  document.getElementById('gecvImportResult').textContent = '';
-}
-function closeGecvImportModal() {
-  document.getElementById('gecvImportModal').classList.add('hidden');
-  loadFiles();
-  loadStats();
-}
-
-async function startGecvImport() {
-  const str_path = document.getElementById('gecvStrPath').value.trim();
-  const title_path = document.getElementById('gecvTitlePath').value.trim();
-  if (!str_path && !title_path) {
-    alert('Informe ao menos um dos dois caminhos');
-    return;
-  }
-  document.getElementById('btnStartGecvImport').disabled = true;
-  const r = await fetch('/api/gecv/import', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ str_path, title_path }),
-  }).then(r => r.json());
-  document.getElementById('btnStartGecvImport').disabled = false;
-
-  if (r.error) { alert(r.error); return; }
-  document.getElementById('gecvImportResult').textContent =
-    r.imported.map(i => `${i.kind}: ${i.count} string(s)`).join(' • ');
-  loadFiles();
-  loadStats();
-}
-
-async function startHarvestImport() {
-  const checkpoint_path = document.getElementById('gecvCheckpointPath').value.trim();
-  if (!checkpoint_path) {
-    alert('Informe o caminho do checkpoint.json gerado pelo gecv_harvester.py');
-    return;
-  }
-  document.getElementById('btnStartHarvestImport').disabled = true;
-  const r = await fetch('/api/gecv/harvest-import', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ checkpoint_path }),
-  }).then(r => r.json());
-  document.getElementById('btnStartHarvestImport').disabled = false;
-
-  if (r.error) { alert(r.error); return; }
-  document.getElementById('gecvImportResult').textContent = `${r.updated} original(is) em inglês aplicado(s)`;
-  if (currentFileId) openFile(currentFileId);
-}
-
-// ── Package Modal ──────────────────────────────────────────────────────────────
-let packagePollTimer = null;
-
-function openPackageModal() {
-  document.getElementById('packageModal').classList.remove('hidden');
-  document.getElementById('packageProgress').style.display = 'none';
-  document.getElementById('btnStartPackage').disabled = false;
-  document.getElementById('packageErrors').textContent = '';
-}
-function closePackageModal() {
-  if (packagePollTimer) clearInterval(packagePollTimer);
-  document.getElementById('packageModal').classList.add('hidden');
-}
-
-async function startPackage() {
-  const mod_source_dir = document.getElementById('packageModSource').value.trim();
-  const output_dir = document.getElementById('packageOutput').value.trim();
-  if (!mod_source_dir || !output_dir) {
-    alert('Informe a pasta do mod chinês e a pasta de saída');
-    return;
-  }
-
-  document.getElementById('btnStartPackage').disabled = true;
-  document.getElementById('packageProgress').style.display = 'flex';
-
-  const r = await fetch('/api/package', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ mod_source_dir, output_dir }),
-  }).then(r => r.json());
-
-  if (r.error) { alert(r.error); document.getElementById('btnStartPackage').disabled = false; return; }
-
-  packagePollTimer = setInterval(pollPackage, 500);
-}
-
-async function pollPackage() {
-  const s = await fetch('/api/package/status').then(r => r.json());
-  const pct = s.total > 0 ? (s.done / s.total * 100).toFixed(1) : 0;
-  document.getElementById('packageBar').style.width = pct + '%';
-  document.getElementById('packageText').textContent = `${s.done} / ${s.total} itens`;
-  if (s.errors && s.errors.length) {
-    document.getElementById('packageErrors').textContent = s.errors.join('\n');
-  }
-  if (!s.running && s.total > 0) {
-    clearInterval(packagePollTimer);
-    const warn = (s.warnings || []).length ? ` — ${s.warnings.length} aviso(s): ${s.warnings.join('; ')}` : '';
-    document.getElementById('packageText').textContent =
-      `Concluído: ${(s.copied||[]).length} copiado(s), ${(s.generated||[]).length} gerado(s)${warn}`;
-  }
-}
 </script>
 </body>
 </html>

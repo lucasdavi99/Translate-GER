@@ -1,6 +1,5 @@
 import os
 from tr2_parser import parse_tr2
-from gecv_str_parser import parse_gecv_str
 
 
 def validate_tr2(filepath: str) -> list:
@@ -38,7 +37,6 @@ def check_structure(filepath: str) -> list:
     clearest case — every real table keeps 8 bytes there for last_mark, and a
     file missing them round-trips perfectly but reads as garbage in-game.
     """
-    from constants import COLUMN_HEADER_SIZE
     from tr2_parser import parse_tr2
 
     try:
@@ -77,7 +75,6 @@ def verify_roundtrip(filepath: str) -> list:
     load that table. Comparing bytes is the only way to catch it without
     playing through the whole game.
     """
-    import json
     import tempfile
     from tr2_parser import export_json
     from tr2_injector import inject_tr2
@@ -134,28 +131,3 @@ def validate_folder(folder: str, progress_cb=None) -> dict:
         if progress_cb:
             progress_cb(i + 1, len(files))
     return {'total': len(files), 'ok': ok, 'failed': failed}
-
-
-def validate_gecv_str(filepath: str) -> list:
-    """Structural validation of a GECV_STR.bin: parses it (which already
-    rejects lines without a comma) and checks the one extra invariant the
-    parser doesn't: no duplicate addresses. GECV_STR.dll keys writes off the
-    address, so a duplicate means one of the two entries is silently lost."""
-    if not os.path.exists(filepath):
-        return [f"Arquivo não encontrado: {filepath}"]
-
-    try:
-        parsed = parse_gecv_str(filepath)
-    except ValueError as e:
-        return [str(e)]
-
-    seen = {}
-    issues = []
-    for s in parsed['strings']:
-        addr = s['address']
-        if addr in seen:
-            issues.append(f"Endereço duplicado: {addr} (linhas {seen[addr] + 1} e {s['id'] + 1})")
-        else:
-            seen[addr] = s['id']
-
-    return issues

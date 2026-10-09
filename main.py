@@ -6,11 +6,8 @@ import os
 
 from tr2_parser import export_json, parse_tr2
 from tr2_injector import inject_tr2, validate_injection
-from validators import validate_tr2, validate_gecv_str
-from qpck_archive import extract_all, build_qpck, restore_entries as qpck_restore_entries
-import gecv_str_parser
-from gecv_harvester import harvest
-import packager
+from validators import validate_tr2
+from qpck_archive import restore_entries as qpck_restore_entries
 import pres_archive
 import data_archive
 import exe_text
@@ -61,88 +58,6 @@ def cmd_validate(args):
         sys.exit(1)
     else:
         print(f"Arquivo: {args.input}  →  OK")
-
-
-def cmd_qpck_extract(args):
-    try:
-        results = extract_all(args.qpck, args.output_dir)
-        tr2_count = sum(1 for r in results if r['extension'] == '.tr2')
-        print(f"Extraído: {len(results)} arquivo(s) → {args.output_dir}")
-        print(f"  .tr2 (traduzíveis): {tr2_count}")
-    except Exception as e:
-        print(f"ERRO na extração do .qpck: {e}", file=sys.stderr)
-        sys.exit(1)
-
-
-def cmd_qpck_build(args):
-    try:
-        summary = build_qpck(args.folder, args.output)
-        print(f"Recompilado: {summary['file_count']} arquivo(s) → {summary['output_path']}")
-        print(f"  Tamanho total: {summary['total_size']} bytes")
-    except Exception as e:
-        print(f"ERRO ao recompilar .qpck: {e}", file=sys.stderr)
-        sys.exit(1)
-
-
-def cmd_gecv_extract(args):
-    output = args.output or (os.path.splitext(args.input)[0] + '.json')
-    try:
-        kind = args.kind or gecv_str_parser._detect_kind(args.input)
-        parsed = gecv_str_parser.parse_gecv_str(args.input) if kind == 'str' else gecv_str_parser.parse_gecv_title(args.input)
-        gecv_str_parser.export_json(args.input, output, kind=kind)
-        print(f"Extraído ({kind}): {parsed['metadata']['string_count']} strings → {output}")
-    except Exception as e:
-        print(f"ERRO na extração: {e}", file=sys.stderr)
-        sys.exit(1)
-
-
-def cmd_gecv_inject(args):
-    import json
-    try:
-        with open(args.json, encoding='utf-8') as f:
-            data = json.load(f)
-        kind = data['metadata'].get('kind', 'gecv_str')
-        if kind == 'gecv_title':
-            text = data['strings'][0]['translated'] or data['strings'][0]['original']
-            gecv_str_parser.build_gecv_title(text, args.output)
-        else:
-            gecv_str_parser.build_gecv_str(data['strings'], args.output)
-        print(f"Gerado → {args.output}")
-    except Exception as e:
-        print(f"ERRO na injeção: {e}", file=sys.stderr)
-        sys.exit(1)
-
-
-def cmd_gecv_validate(args):
-    issues = validate_gecv_str(args.input)
-    if issues:
-        print(f"Arquivo: {args.input}  →  {len(issues)} problema(s):")
-        for issue in issues:
-            print(f"  • {issue}")
-        sys.exit(1)
-    else:
-        print(f"Arquivo: {args.input}  →  OK")
-
-
-def cmd_harvest(args):
-    parsed = gecv_str_parser.parse_gecv_str(args.gecv_str)
-    addresses = [s['address'] for s in parsed['strings']]
-    harvest(addresses, args.checkpoint)
-
-
-def cmd_package(args):
-    try:
-        summary = packager.build_package(args.mod_source_dir, args.output_dir)
-        print(f"Pacote montado → {args.output_dir}")
-        print(f"  Copiados verbatim: {len(summary['copied'])}")
-        print(f"  Gerados: {', '.join(summary['generated'])}")
-        if summary['warnings']:
-            print(f"  Avisos:")
-            for w in summary['warnings']:
-                print(f"    • {w}")
-    except Exception as e:
-        print(f"ERRO ao montar pacote: {e}", file=sys.stderr)
-        sys.exit(1)
 
 
 def _progress(label):
@@ -481,43 +396,6 @@ def build_parser():
     p_val.add_argument('input', help='Arquivo .tr2 a validar')
     p_val.set_defaults(func=cmd_validate)
 
-    # qpck-extract
-    p_qx = sub.add_parser('qpck-extract', help='Extrair todos os arquivos de um .qpck')
-    p_qx.add_argument('qpck', help='Arquivo .qpck de entrada')
-    p_qx.add_argument('output_dir', help='Pasta de saída para os arquivos extraídos')
-    p_qx.set_defaults(func=cmd_qpck_extract)
-
-    # qpck-build
-    p_qb = sub.add_parser('qpck-build', help='Recompilar um .qpck a partir de uma pasta extraída')
-    p_qb.add_argument('folder', help='Pasta com os arquivos extraídos (nomes NNNNNNNN_HASH...)')
-    p_qb.add_argument('output', help='Arquivo .qpck de saída')
-    p_qb.set_defaults(func=cmd_qpck_build)
-
-    # gecv-extract
-    p_gx = sub.add_parser('gecv-extract', help='Extrair strings de GECV_STR.bin/GECV_TITLE.bin para JSON')
-    p_gx.add_argument('input', help='Arquivo GECV_STR.bin ou GECV_TITLE.bin')
-    p_gx.add_argument('output', nargs='?', help='Arquivo JSON de saída (padrão: mesmo nome)')
-    p_gx.add_argument('--kind', choices=['str', 'title'], help='Forçar tipo (padrão: autodetectado pelo nome do arquivo)')
-    p_gx.set_defaults(func=cmd_gecv_extract)
-
-    # gecv-inject
-    p_gi = sub.add_parser('gecv-inject', help='Gerar GECV_STR.bin/GECV_TITLE.bin traduzido a partir do JSON')
-    p_gi.add_argument('json', help='Arquivo JSON com traduções (gerado por gecv-extract)')
-    p_gi.add_argument('output', help='Arquivo de saída (GECV_STR.bin ou GECV_TITLE.bin)')
-    p_gi.set_defaults(func=cmd_gecv_inject)
-
-    # gecv-validate
-    p_gv = sub.add_parser('gecv-validate', help='Validar estrutura de um GECV_STR.bin')
-    p_gv.add_argument('input', help='Arquivo GECV_STR.bin a validar')
-    p_gv.set_defaults(func=cmd_gecv_validate)
-
-    # harvest-gecv-originals
-    p_hv = sub.add_parser('harvest-gecv-originals',
-                           help='Ler a memória do GER.exe (inglês, sem mod) para descobrir o texto original de cada endereço do GECV_STR.bin')
-    p_hv.add_argument('gecv_str', help='GECV_STR.bin (do mod chinês) — só usado para a lista de endereços')
-    p_hv.add_argument('checkpoint', help='Arquivo JSON de checkpoint (mesclado a cada execução)')
-    p_hv.set_defaults(func=cmd_harvest)
-
     # ── pipeline .pres (bin.qpck) — é aqui que vive o texto real do jogo ──
     p_px = sub.add_parser('pres-extract', help='Extrair os .tr2 de idioma de dentro do bin.qpck')
     p_px.add_argument('qpck', help='Caminho do bin.qpck')
@@ -622,12 +500,6 @@ def build_parser():
     p_pc.add_argument('qpck', help='Arquivo .qpck a compactar')
     p_pc.add_argument('output', nargs='?', help='Saída (padrão: compacta no lugar)')
     p_pc.set_defaults(func=cmd_qpck_compact)
-
-    # package
-    p_pkg = sub.add_parser('package', help='Montar a pasta final do mod (dinput8.dll + CE_DATA + GECV_STR/TITLE traduzidos)')
-    p_pkg.add_argument('mod_source_dir', help='Pasta do mod chinês original (dinput8.dll, CE_DATA/*.dll, GECV_BIN)')
-    p_pkg.add_argument('output_dir', help='Pasta de saída pronta para colar na instalação do jogo')
-    p_pkg.set_defaults(func=cmd_package)
 
     return parser
 

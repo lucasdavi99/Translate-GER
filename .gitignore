@@ -5,3 +5,4 @@ scratch_*
 translations.db
 mod_dist/
 build/
+translations.db-*
