@@ -13,6 +13,8 @@ from gecv_harvester import harvest
 import packager
 import pres_archive
 import data_archive
+import exe_text
+import texture_tool
 import db
 
 
@@ -288,41 +290,17 @@ def cmd_data_import(args):
 
 
 def cmd_data_apply(args):
-    manifest = data_archive.load_manifest(args.folder)
-    files, _ = db.get_files(page=1, per_page=999999, only_untranslated=False, file_kind='data_tr2')
-    by_name = {f['filename']: f for f in files}
-
-    touched = []
-    for key, info in manifest.items():
-        finfo = by_name.get(info['file'])
-        if not finfo or not finfo['translated_count']:
-            continue
-        path = os.path.join(args.folder, info['file'])
-        strings = db.get_file_strings(finfo['id'])
-        translated_by_index = {s['string_index']: s['translated'] for s in strings}
-        orig = parse_tr2(path)
-        json_data = {'metadata': orig['metadata'],
-                     'strings': [{**s, 'translated': translated_by_index.get(s['id'], '')}
-                                 for s in orig['strings']]}
-        import tempfile
-        with tempfile.NamedTemporaryFile(suffix='.json', delete=False, mode='w', encoding='utf-8') as jf:
-            json.dump(json_data, jf, ensure_ascii=False)
-            tmp = jf.name
-        inject_tr2(tmp, path, path)
-        os.unlink(tmp)
-        touched.append(key)
-
-    if not touched:
-        print("Nenhuma tabela com tradução — nada a aplicar.")
-        return
-
-    result = data_archive.apply(args.qpck, args.folder, keys=touched, progress_cb=_progress('aplicando'))
-    undo_path = args.undo or (args.folder + os.sep + 'undo_data.json')
-    with open(undo_path, 'w', encoding='utf-8') as f:
-        json.dump(result['undo'], f)
-    print(f"Aplicado: {result['files']} tabela(s) | undo → {undo_path}")
+    result = data_archive.apply_from_db(args.qpck, args.folder,
+                                        require_review=not args.sem_revisao,
+                                        progress_cb=_progress('aplicando'))
+    for name in result['pending']:
+        print(f"  PENDENTE DE REVISÃO: {name}")
     for r in result['rejected']:
         print(f"  REJEITADO: {r}")
+    if not result['files']:
+        print("Nenhuma tabela traduzida e revisada — nada a aplicar.")
+        return
+    print(f"Aplicado: {result['files']} tabela(s) | undo → {result['undo_path']}")
 
 
 def cmd_data_revert(args):
@@ -331,6 +309,81 @@ def cmd_data_revert(args):
     from qpck_archive import restore_entries
     n = restore_entries(args.qpck, undo)
     print(f"Revertidas {n} tabela(s) em {args.qpck}")
+
+
+def cmd_exe_import(args):
+    n = exe_text.import_to_db(args.exe)
+    print(f"Importadas {n} linha(s) de texto do executável ({exe_text.DB_FILENAME})")
+    print(f"  {db.get_stats(db.source_kinds('exe'))}")
+
+
+def cmd_exe_apply(args):
+    if args.marcar:
+        try:
+            n = exe_text.apply_markers(args.exe)
+        except (ValueError, PermissionError) as e:
+            print(f"ERRO: {e}", file=sys.stderr)
+            sys.exit(1)
+        print(f"Diagnóstico: {n} linha(s) marcadas com '#número' no {args.exe} "
+              f"(desfaça com exe-revert ou rodando exe-apply sem --marcar)")
+        return
+    try:
+        result = exe_text.apply_from_db(args.exe, require_review=not args.sem_revisao)
+    except (ValueError, PermissionError, FileNotFoundError) as e:
+        print(f"ERRO: {e}", file=sys.stderr)
+        sys.exit(1)
+    if result['pending']:
+        print("Texto do executável ainda não marcado como revisado — nada aplicado "
+              "(use --sem-revisao para aplicar mesmo assim).")
+        return
+    for r in result['rejected']:
+        print(f"  REJEITADO: {r}")
+    print(f"Aplicado: {result['patched']} entrada(s) no {args.exe} | original -> {result['backup']}")
+
+
+def cmd_exe_revert(args):
+    try:
+        exe_text.revert(args.exe)
+    except (PermissionError, FileNotFoundError) as e:
+        print(f"ERRO: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"Restaurado o executável original em {args.exe}")
+
+
+def cmd_tex_export(args):
+    info = texture_tool.export_png(args.qpck, args.index, args.png)
+    print(f"Exportado: entrada {args.index} -> {args.png} "
+          f"({info['width']}x{info['height']}, {info['mips']} mipmaps)")
+
+
+def cmd_tex_import(args):
+    undo = args.undo or os.path.join(os.path.dirname(os.path.abspath(args.qpck)), 'undo_textures.json')
+    try:
+        r = texture_tool.import_png(args.qpck, args.index, args.png, undo)
+    except (ValueError, IndexError, PermissionError) as e:
+        print(f"ERRO: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"Textura {args.index} substituída por {args.png} | undo -> {r['undo']}")
+
+
+def cmd_tex_revert(args):
+    n = texture_tool.revert(args.qpck, args.undo, args.index)
+    print(f"Revertida(s) {n} textura(s) em {args.qpck}")
+
+
+def cmd_export_mod(args):
+    import mod_export
+    try:
+        r = mod_export.export_mod(args.pasta_jogo, args.saida, args.versao,
+                                  progress_cb=_progress('exportando'))
+    except (ValueError, FileNotFoundError) as e:
+        print(f"ERRO: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"\nMod exportado em {r['pasta']}")
+    for part, info in r['partes'].items():
+        print(f"  {part}: {info}")
+    for p in r['problemas']:
+        print(f"  FICOU DE FORA: {p}")
 
 
 def cmd_verify(args):
@@ -502,13 +555,57 @@ def build_parser():
     p_da = sub.add_parser('data-apply', help='Gravar as traduções do banco de volta no data.qpck')
     p_da.add_argument('qpck', help='Caminho do data.qpck')
     p_da.add_argument('folder', help='Pasta gerada por data-extract')
-    p_da.add_argument('--undo', help='Onde salvar o manifesto de reversão')
+    p_da.add_argument('--sem-revisao', action='store_true',
+                      help='Aplicar também tabelas traduzidas ainda não marcadas como revisadas')
     p_da.set_defaults(func=cmd_data_apply)
 
     p_dr = sub.add_parser('data-revert', help='Desfazer um data-apply usando o manifesto de undo')
     p_dr.add_argument('qpck', help='Caminho do data.qpck')
     p_dr.add_argument('undo', help='Arquivo undo_data.json')
     p_dr.set_defaults(func=cmd_data_revert)
+
+    # ── GER.exe: texto embutido no executável (menu inicial, opções, dicas) ──
+    p_ei = sub.add_parser('exe-import', help='Importar para o banco o texto embutido no GER.exe')
+    p_ei.add_argument('exe', help='Caminho do GER.exe')
+    p_ei.set_defaults(func=cmd_exe_import)
+
+    p_ea = sub.add_parser('exe-apply', help='Gravar as traduções do banco direto no GER.exe (sem o mod chinês)')
+    p_ea.add_argument('exe', help='Caminho do GER.exe (o original é guardado como GER.exe.orig)')
+    p_ea.add_argument('--sem-revisao', action='store_true',
+                      help='Aplicar mesmo sem o arquivo estar marcado como revisado')
+    p_ea.add_argument('--marcar', action='store_true',
+                      help='Diagnóstico: prefixar cada linha com seu número (#123) para ver no jogo o que vem do exe')
+    p_ea.set_defaults(func=cmd_exe_apply)
+
+    p_er = sub.add_parser('exe-revert', help='Restaurar o GER.exe original a partir do GER.exe.orig')
+    p_er.add_argument('exe', help='Caminho do GER.exe')
+    p_er.set_defaults(func=cmd_exe_revert)
+
+    # ── Texturas com texto (menu inicial, opções) no bin.qpck ──
+    p_tx = sub.add_parser('tex-export', help='Exportar uma textura do bin.qpck para PNG (18575 = menu principal, 20593 = opções)')
+    p_tx.add_argument('qpck', help='Caminho do bin.qpck')
+    p_tx.add_argument('index', type=int, help='Índice da entrada no bin.qpck')
+    p_tx.add_argument('png', help='PNG de saída')
+    p_tx.set_defaults(func=cmd_tex_export)
+
+    p_ti = sub.add_parser('tex-import', help='Gravar um PNG editado (mesmo tamanho) de volta como textura no bin.qpck')
+    p_ti.add_argument('qpck', help='Caminho do bin.qpck')
+    p_ti.add_argument('index', type=int, help='Índice da entrada no bin.qpck')
+    p_ti.add_argument('png', help='PNG editado')
+    p_ti.add_argument('--undo', help='Arquivo de undo (padrão: undo_textures.json ao lado do bin.qpck)')
+    p_ti.set_defaults(func=cmd_tex_import)
+
+    p_tr = sub.add_parser('tex-revert', help='Restaurar texturas originais usando o arquivo de undo')
+    p_tr.add_argument('qpck', help='Caminho do bin.qpck')
+    p_tr.add_argument('undo', help='Arquivo undo_textures.json')
+    p_tr.add_argument('--index', type=int, help='Reverter só esta entrada')
+    p_tr.set_defaults(func=cmd_tex_revert)
+
+    p_em = sub.add_parser('export-mod', help='Gerar a pasta dados/ do mod distribuível (só traduções revisadas)')
+    p_em.add_argument('pasta_jogo', help='Pasta do jogo (lê GER.exe.orig, bin.qpck, data.qpck)')
+    p_em.add_argument('saida', help='Pasta do mod (dados/ é criada dentro dela)')
+    p_em.add_argument('--versao', default='0.1', help='Versão do mod (padrão 0.1)')
+    p_em.set_defaults(func=cmd_export_mod)
 
     p_vf = sub.add_parser('verify', help='Conferir round-trip byte a byte de um .tr2 ou de uma pasta inteira')
     p_vf.add_argument('target', help='Arquivo .tr2 ou pasta com os .tr2 extraídos')

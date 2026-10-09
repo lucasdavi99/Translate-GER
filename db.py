@@ -4,6 +4,37 @@ from contextlib import contextmanager
 
 DB_PATH = os.path.join(os.path.dirname(__file__), 'translations.db')
 
+# Which game container each file_kind is written back to. The UI groups the
+# file list by these, and a translation only propagates to identical originals
+# within the same group — the same English line can need different wording
+# (or different line breaks) in the NORN encyclopedia than in a bin.qpck menu.
+SOURCES = {
+    'bin': ('pres_tr2',),                  # bin.qpck → .pres → BLZ4 → .tr2
+    'data': ('data_tr2',),                 # data.qpck (norn_topic, showpiece)
+    'tr2': ('tr2',),                       # .tr2 avulso / qpck-extract
+    'gecv': ('gecv_str', 'gecv_title'),    # GECV_STR.bin / GECV_TITLE.bin
+    'exe': ('exe_str',),                   # GER.exe (patch direto, sem o mod chinês)
+}
+
+
+def source_kinds(source):
+    """file_kind tuple for a source key, or None for 'all'/unknown."""
+    return SOURCES.get(source)
+
+
+def _kinds_of_file(conn, file_id):
+    row = conn.execute("SELECT file_kind FROM files WHERE id=?", (file_id,)).fetchone()
+    if not row:
+        return None
+    return next((k for k in SOURCES.values() if row['file_kind'] in k), (row['file_kind'],))
+
+
+def _kind_clause(kinds, column='file_kind'):
+    """(' AND col IN (?,..)', params), or ('', []) when kinds is None."""
+    if not kinds:
+        return '', []
+    return f" AND {column} IN ({','.join('?' for _ in kinds)})", list(kinds)
+
 
 @contextmanager
 def get_conn():
@@ -83,6 +114,13 @@ def init_db():
         # both 100% translated AND has been explicitly reviewed. Editing any
         # of its strings clears this flag again (see update_translation).
         _migrate_add_column(conn, 'files', 'reviewed', "INTEGER NOT NULL DEFAULT 0")
+
+        # Archiving hides a file from the default list (and from get_stats())
+        # without touching its strings/translations — unlike delete_file,
+        # which is a real DELETE. Lets a batch of imports be tucked out of
+        # sight before bringing in a new one, without losing any work.
+        _migrate_add_column(conn, 'files', 'archived', "INTEGER NOT NULL DEFAULT 0")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_files_archived ON files(archived)")
 
 
 def _migrate_add_column(conn, table, column, decl):
@@ -198,11 +236,15 @@ def _update_translated_count(conn, file_id):
     conn.execute("UPDATE files SET translated_count=? WHERE id=?", (count, file_id))
 
 
-def get_files(page=1, per_page=100, search='', only_untranslated=False, only_translatable=True, file_kind=None, only_completed=False, only_reviewed=False):
+def get_files(page=1, per_page=100, search='', only_untranslated=False, only_translatable=True, file_kind=None, only_completed=False, only_reviewed=False, only_archived=False, include_archived=False):
     offset = (page - 1) * per_page
     conditions = []
     params = []
 
+    if only_archived:
+        conditions.append("archived=1")
+    elif not include_archived:
+        conditions.append("archived=0")
     if only_translatable:
         conditions.append("is_translatable=1")
     if file_kind:
@@ -248,12 +290,15 @@ def get_file_strings(file_id):
     return [dict(r) for r in rows]
 
 
-def search_strings(query, page=1, per_page=50, only_translatable=True):
+def search_strings(query, page=1, per_page=50, only_translatable=True, file_kind=None):
     offset = (page - 1) * per_page
     conditions = ["(s.original LIKE ? OR s.translated LIKE ?)"]
     params = [f'%{query}%', f'%{query}%']
     if only_translatable:
         conditions.append("f.is_translatable=1")
+    if file_kind:
+        conditions.append(f"f.file_kind IN ({','.join('?' for _ in file_kind)})")
+        params.extend(file_kind)
     where = "WHERE " + " AND ".join(conditions)
 
     with get_conn() as conn:
@@ -263,7 +308,7 @@ def search_strings(query, page=1, per_page=50, only_translatable=True):
         ).fetchone()[0]
         rows = conn.execute(
             f"""SELECT s.file_id, s.string_index, s.original, s.translated,
-                       f.filename, f.name_field
+                       f.filename, f.name_field, f.file_kind
                 FROM strings s JOIN files f ON s.file_id=f.id
                 {where}
                 ORDER BY f.filename, s.string_index
@@ -290,7 +335,8 @@ def update_translation(file_id, string_index, translated, propagate=True):
         conn.execute("UPDATE files SET reviewed=0 WHERE id=?", (file_id,))
 
         if propagate and row and row['original']:
-            propagated = _propagate(conn, row['original'], translated, origin='human')
+            propagated = _propagate(conn, row['original'], translated, origin='human',
+                                    kinds=_kinds_of_file(conn, file_id))
             return propagated
     return 0
 
@@ -315,60 +361,66 @@ _COMPLETE_SQL = (
 
 
 def set_reviewed(file_id, reviewed):
-    """Mark a file reviewed/unreviewed. Marking reviewed=1 is rejected (no
-    rows affected) unless the file is already 100% translated."""
+    """Mark a file reviewed/unreviewed. Review is a manual human sign-off,
+    not gated on 100% translation — some fields (item codes, placeholders,
+    etc.) are legitimately left untranslated, and inject_tr2 already falls
+    back to the original text per-string for anything left blank."""
     with get_conn() as conn:
-        if reviewed:
-            cur = conn.execute(
-                f"UPDATE files SET reviewed=1 WHERE id=? AND {_COMPLETE_SQL}",
-                (file_id,)
-            )
-        else:
-            cur = conn.execute("UPDATE files SET reviewed=0 WHERE id=?", (file_id,))
+        cur = conn.execute(
+            "UPDATE files SET reviewed=? WHERE id=?",
+            (1 if reviewed else 0, file_id)
+        )
         return cur.rowcount > 0
 
 
-def review_all_completed():
+def review_all_completed(kinds=None):
     """Mark every 100%-translated, not-yet-reviewed file as reviewed.
-    Returns how many files were approved."""
+    Returns how many files were approved. A convenience shortcut, not a
+    requirement — files below 100% still need a manual review via
+    set_reviewed()."""
+    sc, sp = _kind_clause(kinds)
     with get_conn() as conn:
         cur = conn.execute(
-            f"UPDATE files SET reviewed=1 WHERE reviewed=0 AND {_COMPLETE_SQL}"
+            f"UPDATE files SET reviewed=1 WHERE reviewed=0 AND {_COMPLETE_SQL}{sc}", sp
         )
         return cur.rowcount
 
 
-def is_file_reviewed_and_complete(file_id):
+def is_file_reviewed(file_id):
     with get_conn() as conn:
         row = conn.execute(
-            f"SELECT 1 FROM files WHERE id=? AND reviewed=1 AND {_COMPLETE_SQL}",
+            "SELECT 1 FROM files WHERE id=? AND reviewed=1",
             (file_id,)
         ).fetchone()
     return row is not None
 
 
-def _propagate(conn, original, translated, origin='human', overwrite=False):
+def _propagate(conn, original, translated, origin='human', overwrite=False, kinds=None):
     """Fill in every other occurrence of `original`. Without `overwrite` an
     existing translation is left alone, so a bulk machine pass can never
-    clobber text a human already fixed."""
+    clobber text a human already fixed. With `kinds`, only files of those
+    file_kinds are touched (see SOURCES)."""
     guard = "" if overwrite else " AND (translated IS NULL OR translated='')"
+    scope, scope_params = _kind_clause(kinds)
+    file_scope = f" AND file_id IN (SELECT id FROM files WHERE 1=1{scope})" if kinds else ""
     cur = conn.execute(f"""
         UPDATE strings SET translated=?, origin=?
-        WHERE original=? AND original!=''{guard}
-    """, (translated, origin, original))
+        WHERE original=? AND original!=''{guard}{file_scope}
+    """, (translated, origin, original, *scope_params))
     affected = cur.rowcount
     if affected:
         for r in conn.execute(
-            "SELECT DISTINCT file_id FROM strings WHERE original=? AND original!=''", (original,)
+            f"SELECT DISTINCT file_id FROM strings WHERE original=? AND original!=''{file_scope}",
+            (original, *scope_params)
         ).fetchall():
             _update_translated_count(conn, r['file_id'])
             conn.execute("UPDATE files SET reviewed=0 WHERE id=?", (r['file_id'],))
     return affected
 
 
-def propagate_translation(original, translated, origin='human', overwrite=False):
+def propagate_translation(original, translated, origin='human', overwrite=False, kinds=None):
     with get_conn() as conn:
-        return _propagate(conn, original, translated, origin=origin, overwrite=overwrite)
+        return _propagate(conn, original, translated, origin=origin, overwrite=overwrite, kinds=kinds)
 
 
 def get_untranslated_originals(limit=None, min_len=1, file_id=None):
@@ -378,19 +430,26 @@ def get_untranslated_originals(limit=None, min_len=1, file_id=None):
 
     With `file_id`, only that file's strings are considered — translating one
     open file at a time keeps each run small enough to review before spending
-    more of the monthly quota. Occurrence counts still span the whole corpus,
-    because a translation propagates everywhere the same original appears.
+    more of the monthly quota. Occurrence counts span that file's source group
+    (or the whole corpus without `file_id`), matching how far a translation
+    propagates.
     """
-    sql = """
+    kinds = None
+    if file_id:
+        with get_conn() as conn:
+            kinds = _kinds_of_file(conn, file_id)
+    scope, scope_params = _kind_clause(kinds, 'f2.file_kind')
+    sql = f"""
         SELECT s.original,
-               (SELECT COUNT(*) FROM strings s2 WHERE s2.original = s.original) AS occurrences,
+               (SELECT COUNT(*) FROM strings s2 JOIN files f2 ON f2.id = s2.file_id
+                WHERE s2.original = s.original{scope}) AS occurrences,
                LENGTH(s.original) AS len
         FROM strings s JOIN files f ON f.id = s.file_id
         WHERE f.is_translatable=1 AND s.is_empty=0
           AND s.original != '' AND LENGTH(s.original) >= ?
           AND (s.translated IS NULL OR s.translated = '')
     """
-    params = [min_len]
+    params = scope_params + [min_len]
     if file_id:
         sql += " AND s.file_id = ?"
         params.append(file_id)
@@ -453,41 +512,58 @@ def _current_month():
     return datetime.now().strftime('%Y-%m')
 
 
-def apply_translations_bulk(pairs, origin='mt', overwrite=False):
+def apply_translations_bulk(pairs, origin='mt', overwrite=False, kinds=None):
     """Apply many (original, translated) pairs in one transaction."""
     applied = 0
     with get_conn() as conn:
         for original, translated in pairs:
             if translated:
-                applied += _propagate(conn, original, translated, origin=origin, overwrite=overwrite)
+                applied += _propagate(conn, original, translated, origin=origin,
+                                      overwrite=overwrite, kinds=kinds)
     return applied
 
 
-def get_stats():
+def get_stats(kinds=None):
+    """Header counters, optionally restricted to one source group. Always
+    includes `sources`: per-group file counts for the tab badges."""
+    sc, sp = _kind_clause(kinds, 'f.file_kind')
     with get_conn() as conn:
-        total_files = conn.execute("SELECT COUNT(*) FROM files WHERE is_translatable=1").fetchone()[0]
+        total_files = conn.execute(f"SELECT COUNT(*) FROM files f WHERE f.is_translatable=1 AND f.archived=0{sc}", sp).fetchone()[0]
         total_strings = conn.execute(
-            "SELECT COUNT(*) FROM strings s JOIN files f ON s.file_id=f.id WHERE f.is_translatable=1 AND s.is_empty=0"
+            f"SELECT COUNT(*) FROM strings s JOIN files f ON s.file_id=f.id WHERE f.is_translatable=1 AND f.archived=0 AND s.is_empty=0{sc}", sp
         ).fetchone()[0]
         translated_strings = conn.execute(
-            "SELECT COUNT(*) FROM strings s JOIN files f ON s.file_id=f.id WHERE f.is_translatable=1 AND s.is_empty=0 AND s.translated!=''"
+            f"SELECT COUNT(*) FROM strings s JOIN files f ON s.file_id=f.id WHERE f.is_translatable=1 AND f.archived=0 AND s.is_empty=0 AND s.translated!=''{sc}", sp
         ).fetchone()[0]
         completed_files = conn.execute(
-            """SELECT COUNT(*) FROM files f WHERE f.is_translatable=1
+            f"""SELECT COUNT(*) FROM files f WHERE f.is_translatable=1 AND f.archived=0
                AND f.translated_count >= (f.string_count - (
                    SELECT COUNT(*) FROM strings WHERE file_id=f.id AND is_empty=1
                ))
-               AND f.string_count > 0"""
+               AND f.string_count > 0{sc}""", sp
         ).fetchone()[0]
         reviewed_files = conn.execute(
-            "SELECT COUNT(*) FROM files WHERE is_translatable=1 AND reviewed=1"
+            f"SELECT COUNT(*) FROM files f WHERE f.is_translatable=1 AND f.archived=0 AND f.reviewed=1{sc}", sp
         ).fetchone()[0]
+        archived_files = conn.execute(
+            f"SELECT COUNT(*) FROM files f WHERE f.is_translatable=1 AND f.archived=1{sc}", sp
+        ).fetchone()[0]
+        by_kind = {}
+        for kind, archived, n in conn.execute(
+            "SELECT file_kind, archived, COUNT(*) FROM files WHERE is_translatable=1 GROUP BY 1, 2"
+        ).fetchall():
+            by_kind.setdefault(kind, [0, 0])[1 if archived else 0] = n
+    sources = {key: [sum(by_kind.get(k, [0, 0])[i] for k in ks) for i in (0, 1)]
+               for key, ks in SOURCES.items()}
+    sources['all'] = [sum(v[i] for v in by_kind.values()) for i in (0, 1)]
     return {
+        'sources': sources,  # {key: [visible, archived]}
         'total_files': total_files,
         'completed_files': completed_files,
         'reviewed_files': reviewed_files,
         'total_strings': total_strings,
         'translated_strings': translated_strings,
+        'archived_files': archived_files,
     }
 
 
@@ -504,8 +580,39 @@ def delete_file(file_id):
     return cur.rowcount > 0
 
 
-def delete_all_files():
-    """Remove every file and its strings (cascade) from the database."""
+def delete_all_files(kinds=None):
+    """Remove every file (of `kinds`, if given) and its strings (cascade)."""
+    sc, sp = _kind_clause(kinds)
     with get_conn() as conn:
-        cur = conn.execute("DELETE FROM files")
+        cur = conn.execute(f"DELETE FROM files WHERE 1=1{sc}", sp)
+    return cur.rowcount
+
+
+def set_archived(file_id, archived):
+    """Archive/unarchive one file. Archiving only hides it from the default
+    list and from get_stats() — strings and translations are untouched, and
+    unarchiving brings it back exactly as it was."""
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE files SET archived=? WHERE id=?",
+            (1 if archived else 0, file_id)
+        )
+    return cur.rowcount > 0
+
+
+def archive_all(kinds=None):
+    """Archive every currently-visible (non-archived) file. Returns how many
+    were archived."""
+    sc, sp = _kind_clause(kinds)
+    with get_conn() as conn:
+        cur = conn.execute(f"UPDATE files SET archived=1 WHERE archived=0{sc}", sp)
+    return cur.rowcount
+
+
+def unarchive_all(kinds=None):
+    """Bring every archived file back into view. Returns how many were
+    restored."""
+    sc, sp = _kind_clause(kinds)
+    with get_conn() as conn:
+        cur = conn.execute(f"UPDATE files SET archived=0 WHERE archived=1{sc}", sp)
     return cur.rowcount

@@ -42,12 +42,12 @@ CURSOR_SCAN_WINDOW = 32  # generous upper bound; every real one seen so far is 1
 def _split_cursor_prefix(text: str) -> tuple:
     """Some array_size>1 slots (seen so far: only sub-index 0 of
     tutorial_text.tr2 rows) start with an opaque marker — U+FFFF, a short run
-    of bytes, U+FFFF again — before the human-readable hint text. It isn't
-    prose (the run is unprintable/control-range chars) and every sample so
-    far has the same 9-char run, so it's almost certainly an engine cursor —
-    maybe which icon to show — not translatable content. Split it off so
-    translators only see/edit the real sentence; the injector re-attaches it
-    verbatim. Returns (prefix, rest); prefix is '' when the pattern isn't
+    of units, U+FFFF again — before the human-readable hint text. The run is
+    one UTF-16 unit per slot: the byte offset of each hint page from the start
+    of the row, which the game uses to cut the pages. Split it off so
+    translators only see/edit the real sentence; the injector rebuilds it from
+    the translated page lengths (tr2_injector._rebuild_page_table) and
+    re-attaches it. Returns (prefix, rest); prefix is '' when the pattern isn't
     present, so this is a no-op for every string that doesn't start with the
     marker."""
     if not text.startswith(CURSOR_MARKER):

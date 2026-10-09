@@ -163,3 +163,77 @@ def apply(qpck_path: str, out_dir: str, keys=None, progress_cb=None) -> dict:
 
     undo = qpck_archive.patch_entries(qpck_path, patches) if patches else {}
     return {'files': len(patches), 'rejected': rejected, 'undo': undo}
+
+
+UNDO_NAME = 'undo_data.json'
+
+
+def apply_from_db(qpck_path: str, out_dir: str, require_review: bool = True,
+                  progress_cb=None) -> dict:
+    """Write the database's translations of the data.qpck tables back into
+    data.qpck — the data.qpck counterpart of the web UI's bin.qpck apply.
+
+    Same review gate as bin.qpck: a translated table that isn't marked
+    reviewed is reported in 'pending' and left alone. Archived tables still
+    count — archiving only hides a file from the list. The translated .tr2 is
+    built in a temp folder, so out_dir keeps the pristine English copies the
+    next run injects from.
+
+    undo_data.json is merged rather than overwritten, keeping the oldest
+    entry per index: those always point at the untouched original bytes
+    (patch_entries only appends), so one revert undoes every apply so far.
+    """
+    import json
+    import tempfile
+    import db
+    from tr2_injector import inject_tr2
+    from validators import check_structure, verify_roundtrip
+
+    manifest = load_manifest(out_dir)
+    files, _ = db.get_files(page=1, per_page=999999, file_kind='data_tr2', include_archived=True)
+    by_name = {f['filename']: f for f in files}
+
+    patches, rejected, pending = {}, [], []
+    total = len(manifest)
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, (key, info) in enumerate(manifest.items()):
+            finfo = by_name.get(info['file'])
+            if progress_cb:
+                progress_cb(i + 1, total)
+            if not finfo or not finfo['translated_count']:
+                continue
+            if require_review and not finfo['reviewed']:
+                pending.append(finfo['filename'])
+                continue
+            src = os.path.join(out_dir, info['file'])
+            out = os.path.join(tmp, info['file'])
+            try:
+                translated = {s['string_index']: s['translated']
+                              for s in db.get_file_strings(finfo['id'])}
+                orig = parse_tr2(src)
+                json_path = os.path.join(tmp, key + '.json')
+                with open(json_path, 'w', encoding='utf-8') as jf:
+                    json.dump({'metadata': orig['metadata'],
+                               'strings': [{**s, 'translated': translated.get(s['id'], '')}
+                                           for s in orig['strings']]}, jf, ensure_ascii=False)
+                inject_tr2(json_path, src, out)
+                issues = check_structure(out) + verify_roundtrip(out)
+            except Exception as e:
+                issues = [str(e)]
+            if issues:
+                rejected.append(f"{info['file']}: {issues[0]}")
+                continue
+            with open(out, 'rb') as f:
+                patches[info['qpck_index']] = f.read()
+
+    if not patches:
+        return {'files': 0, 'rejected': rejected, 'pending': pending, 'undo_path': None}
+
+    undo = {str(k): v for k, v in qpck_archive.patch_entries(qpck_path, patches).items()}
+    undo_path = os.path.join(out_dir, UNDO_NAME)
+    if os.path.exists(undo_path):
+        with open(undo_path, encoding='utf-8') as f:
+            undo.update(json.load(f))  # older entries win
+    with open(undo_path, 'w', encoding='utf-8') as f:
+        json.dump(undo, f)
+    return {'files': len(patches), 'rejected': rejected, 'pending': pending, 'undo_path': undo_path}

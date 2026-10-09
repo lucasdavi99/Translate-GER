@@ -20,6 +20,7 @@
     --radius: 8px;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  .hidden { display: none !important; }
   body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
 
   /* ── Header ── */
@@ -32,6 +33,21 @@
   .progress-ring circle { fill: none; stroke-width: 3; }
   .progress-ring .bg { stroke: var(--border); }
   .progress-ring .fg { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset 0.5s; transform: rotate(-90deg); transform-origin: 50% 50%; }
+
+  /* ── Source tabs (which game container a file belongs to) ── */
+  .source-tabs { display: flex; gap: 2px; padding: 0 12px; background: var(--surface); border-bottom: 1px solid var(--border); flex-shrink: 0; overflow-x: auto; }
+  .source-tab { background: transparent; border: none; border-bottom: 2px solid transparent; color: var(--text-dim); padding: 8px 14px; cursor: pointer; font-size: 0.8rem; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .source-tab:hover { color: var(--text); }
+  .source-tab.active { color: var(--text); border-bottom-color: var(--src-color, var(--accent)); }
+  .source-tab .count { font-size: 0.68rem; background: var(--surface2); border-radius: 99px; padding: 1px 7px; color: var(--text-dim); }
+  .source-tab .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--src-color, var(--text-dim)); }
+  .source-hint { margin-left: auto; align-self: center; font-size: 0.72rem; color: var(--text-dim); white-space: nowrap; padding-left: 12px; }
+  .src-tag { font-size: 0.6rem; font-weight: 700; padding: 0 5px; border-radius: 3px; border: 1px solid var(--src-color); color: var(--src-color); text-transform: uppercase; letter-spacing: 0.03em; }
+  .src-bin  { --src-color: #60a5fa; }
+  .src-data { --src-color: #f59e0b; }
+  .src-tr2  { --src-color: #a78bfa; }
+  .src-gecv { --src-color: #34d399; }
+  .src-exe { --src-color: #f472b6; }
 
   /* ── Layout ── */
   .layout { display: flex; flex: 1; overflow: hidden; }
@@ -54,9 +70,13 @@
   .file-item { position: relative; padding: 9px 32px 9px 12px; cursor: pointer; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; transition: background 0.1s; }
   .file-item:hover { background: var(--surface2); }
   .file-item.active { background: var(--surface2); border-left: 3px solid var(--accent); }
-  .file-delete { position: absolute; top: 7px; right: 8px; width: 20px; height: 20px; padding: 0; border: none; background: transparent; color: var(--text-dim); font-size: 0.75rem; line-height: 20px; text-align: center; border-radius: 4px; cursor: pointer; opacity: 0; transition: opacity 0.1s, background 0.1s, color 0.1s; }
-  .file-item:hover .file-delete { opacity: 1; }
-  .file-delete:hover { background: var(--red); color: #fff; }
+  .file-actions { position: absolute; top: 7px; right: 8px; display: flex; gap: 2px; opacity: 0; transition: opacity 0.1s; }
+  .file-item:hover .file-actions { opacity: 1; }
+  .file-icon-btn { width: 20px; height: 20px; padding: 0; border: none; background: transparent; color: var(--text-dim); font-size: 0.75rem; line-height: 20px; text-align: center; border-radius: 4px; cursor: pointer; transition: background 0.1s, color 0.1s; }
+  .file-icon-btn.danger:hover { background: var(--red); color: #fff; }
+  .file-icon-btn.archive:hover { background: var(--accent); color: #fff; }
+  .file-icon-btn.restore:hover { background: var(--green); color: #111; }
+  .pill-archived { background: #1f2937; color: var(--text-dim); }
   .file-name { font-size: 0.78rem; color: var(--text); font-family: monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .file-meta { font-size: 0.7rem; color: var(--text-dim); display: flex; gap: 8px; align-items: center; }
   .pill { padding: 1px 6px; border-radius: 99px; font-size: 0.65rem; font-weight: 600; }
@@ -141,6 +161,7 @@
     <div class="stat">Strings: <strong id="s-strings">—</strong></div>
     <div class="stat">Traduzidas: <strong id="s-translated">—</strong></div>
     <div class="stat">Revisados: <strong id="s-reviewed">—</strong></div>
+    <div class="stat">Arquivados: <strong id="s-archived">—</strong></div>
     <svg class="progress-ring" viewBox="0 0 36 36">
       <circle class="bg" cx="18" cy="18" r="15.9"/>
       <circle class="fg" id="progressRing" cx="18" cy="18" r="15.9" stroke-dasharray="100 100" stroke-dashoffset="100"/>
@@ -163,6 +184,8 @@
   </details>
 </header>
 
+<nav class="source-tabs" id="sourceTabs"></nav>
+
 <div class="layout">
   <!-- Sidebar -->
   <div class="sidebar">
@@ -175,6 +198,11 @@
       <div class="row-btns">
         <button class="btn" id="btnAll" onclick="setFilter('all')" title="Todos os arquivos">Todos</button>
         <button class="btn" id="btnUntranslated" onclick="setFilter('untranslated')" title="Apenas sem tradução">Pendentes</button>
+        <button class="btn" id="btnArchived" onclick="setFilter('archived')" title="Arquivos arquivados (ocultos da lista, mas preservados no banco)">📥 Arquivados</button>
+      </div>
+      <div class="row-btns">
+        <button class="btn" id="btnArchiveAll" onclick="archiveAllFiles()" title="Ocultar todos os arquivos visíveis da lista sem apagar as traduções — útil antes de importar um novo lote">📥 Arquivar tudo</button>
+        <button class="btn hidden" id="btnUnarchiveAll" onclick="unarchiveAllFiles()" title="Trazer de volta todos os arquivos arquivados">↩ Restaurar tudo</button>
         <button class="btn btn-danger" onclick="deleteAllFiles()" title="Remover todos os arquivos do banco" style="margin-left:auto">🗑 Excluir tudo</button>
       </div>
     </div>
@@ -194,7 +222,7 @@
         <h2 id="editorTitle">—</h2>
         <span id="fileMtCost" style="font-size:0.75rem; color:var(--text-dim); white-space:nowrap"></span>
         <button class="btn" id="btnMtFile" onclick="openMtModal(currentFileId)" title="Traduzir automaticamente só este arquivo">🌐 Traduzir este arquivo</button>
-        <label class="review-check" id="editorReviewCheck" title="Marca o arquivo como revisado (exige 100% traduzido)">
+        <label class="review-check" id="editorReviewCheck" title="Marca o arquivo como revisado">
           <input type="checkbox" id="editorReviewInput" onclick="toggleReviewed(currentFileId, this.checked)">
           Revisado
         </label>
@@ -246,7 +274,7 @@
 <div class="modal-overlay hidden" id="exportModal">
   <div class="modal">
     <h3>💾 Exportar arquivos traduzidos</h3>
-    <p style="font-size:0.82rem; color:var(--text-dim)">Exporta todos os arquivos com tradução 100% completa e marcados como revisados para a pasta de saída.</p>
+    <p style="font-size:0.82rem; color:var(--text-dim)">Exporta todos os arquivos marcados como revisados para a pasta de saída.</p>
 
     <label style="font-size: 0.82rem; color: var(--text-dim); display:block; margin-bottom:4px">Pasta de saída</label>
     <div style="display:flex; gap:8px;">
@@ -370,18 +398,26 @@
 <div class="modal-overlay hidden" id="presApplyModal">
   <div class="modal">
     <h3>🚀 Aplicar traduções no jogo</h3>
-    <p style="font-size:0.82rem; color:var(--text-dim)">
-      Grava as traduções salvas de volta no <code>bin.qpck</code> da instalação. Só os arquivos
-      100% traduzidos e marcados como revisados têm o texto reescrito (arquivos pendentes de
-      revisão aparecem como erro na lista abaixo); um manifesto de reversão
-      (<code>undo_bin.json</code>) é gravado na pasta de trabalho. <strong>Feche o jogo antes.</strong>
+    <div class="row-btns">
+      <button class="btn src-bin" id="btnApplyTargetBin" onclick="setApplyTarget('bin')">bin.qpck</button>
+      <button class="btn src-data" id="btnApplyTargetData" onclick="setApplyTarget('data')">data.qpck</button>
+    </div>
+    <p id="applyOtherSourceNote" class="hidden" style="font-size:0.78rem; color:var(--yellow)">
+      Arquivos .tr2 avulsos e GECV não são gravados por aqui — use 💾 Exportar .tr2 ou 🎁 Montar pacote final.
     </p>
-    <label style="font-size:0.78rem; color:var(--text-dim)">Caminho do bin.qpck</label>
+    <p style="font-size:0.82rem; color:var(--text-dim)">
+      Grava as traduções da aba <strong id="applyTargetName">bin.qpck</strong> de volta no
+      <code id="applyTargetFile">bin.qpck</code> da instalação — arquivos de outras origens são ignorados.
+      Só os arquivos marcados como revisados têm o texto reescrito (arquivos pendentes de
+      revisão aparecem como erro na lista abaixo); um manifesto de reversão
+      (<code id="applyUndoName">undo_bin.json</code>) é gravado na pasta de trabalho. <strong>Feche o jogo antes.</strong>
+    </p>
+    <label style="font-size:0.78rem; color:var(--text-dim)">Caminho do <span id="applyQpckLabel">bin.qpck</span></label>
     <div style="display:flex; gap:8px;">
       <input type="text" id="applyQpckPath" placeholder="C:\...\GOD EATER RESURRECTION\bin.qpck" style="flex:1">
-      <button class="btn" onclick="browseInto('applyQpckPath', 'bin-qpck-open')">Escolher...</button>
+      <button class="btn" onclick="browseInto('applyQpckPath', APPLY_TARGETS[applyTarget].browse)">Escolher...</button>
     </div>
-    <label style="font-size:0.78rem; color:var(--text-dim)">Pasta de trabalho (a mesma da extração)</label>
+    <label style="font-size:0.78rem; color:var(--text-dim)" id="applyOutDirLabel">Pasta de trabalho (a mesma da extração)</label>
     <div style="display:flex; gap:8px;">
       <input type="text" id="applyOutDir" placeholder="C:\...\locale_en" style="flex:1">
       <button class="btn" onclick="browseInto('applyOutDir', 'folder')">Escolher...</button>
@@ -514,6 +550,8 @@
 let currentPage = 1;
 const PER_PAGE = 150;
 let filterMode = 'all';
+let sourceTab = 'all';
+let lastSourceCounts = {};
 let searchMode = 'content';
 let searchTerm = '';
 let searchTimer = null;
@@ -524,8 +562,65 @@ let importPollTimer = null;
 let exportPollTimer = null;
 let saveTimers = {};
 
+// ── Source tabs ───────────────────────────────────────────────────────────────
+// Mirrors db.SOURCES: each tab is one game container the files get written
+// back to. Lists, search, header counters and bulk actions all follow the tab.
+const SOURCES = [
+  { key: 'all',  label: 'Todos',     hint: 'Todas as origens' },
+  { key: 'bin',  label: 'bin.qpck',  hint: 'Menus, diálogos, legendas, tutoriais (.pres → .tr2)', kinds: ['pres_tr2'] },
+  { key: 'data', label: 'data.qpck', hint: 'NORN (e-mails, perfis, Aragami) e showpiece', kinds: ['data_tr2'] },
+  { key: 'tr2',  label: '.tr2 avulso', hint: 'Arquivos .tr2 importados de pasta / qpck-extract', kinds: ['tr2'] },
+  { key: 'gecv', label: 'GECV',      hint: 'GECV_STR.bin / GECV_TITLE.bin (texto do executável)', kinds: ['gecv_str', 'gecv_title'] },
+  { key: 'exe',  label: 'GER.exe',   hint: 'Texto embutido no GER.exe (menu inicial, opções, dicas de rodapé) — aplicar com main.py exe-apply', kinds: ['exe_str'] },
+];
+
+function sourceOfKind(kind) {
+  return SOURCES.find(s => s.kinds && s.kinds.includes(kind)) || null;
+}
+
+function sourceTagHtml(kind) {
+  const s = sourceOfKind(kind);
+  if (!s) return '';
+  return `<span class="src-tag src-${s.key}" title="${escapeHtml(s.hint)}">${escapeHtml(s.label)}</span>`;
+}
+
+function srcParam() {
+  return 'source=' + encodeURIComponent(sourceTab);
+}
+
+function sourceCountHtml(c) {
+  const [visible, archived] = c || [0, 0];
+  const arq = archived ? ` <span title="${archived.toLocaleString()} arquivado(s) — veja em 📥 Arquivados">+${archived.toLocaleString()} 📥</span>` : '';
+  return `<span class="count">${visible.toLocaleString()}${arq}</span>`;
+}
+
+function renderSourceTabs(counts) {
+  if (counts) lastSourceCounts = counts;
+  const active = SOURCES.find(s => s.key === sourceTab);
+  document.getElementById('sourceTabs').innerHTML = SOURCES.map(s => `
+    <button class="source-tab src-${s.key}${s.key === sourceTab ? ' active' : ''}"
+            onclick="setSourceTab('${s.key}')" title="${escapeHtml(s.hint)}">
+      ${s.kinds ? '<span class="dot"></span>' : ''}${escapeHtml(s.label)}
+      ${sourceCountHtml(lastSourceCounts[s.key])}
+    </button>`).join('') + `<span class="source-hint">${escapeHtml(active.hint)}</span>`;
+}
+
+function setSourceTab(key) {
+  sourceTab = key;
+  try { localStorage.setItem('sourceTab', key); } catch (e) {}
+  currentPage = 1;
+  renderSourceTabs();
+  loadStats();
+  if (searchMode === 'content') loadSearchResults(); else loadFiles();
+}
+
 // ── Bootstrap ─────────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
+  try {
+    const saved = localStorage.getItem('sourceTab');
+    if (SOURCES.some(s => s.key === saved)) sourceTab = saved;
+  } catch (e) {}
+  renderSourceTabs();
   loadStats();
   loadFiles();
   setInterval(loadStats, 10000);
@@ -533,17 +628,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // ── Stats ─────────────────────────────────────────────────────────────────────
 async function loadStats() {
-  const r = await fetch('/api/stats').then(r => r.json());
-  document.getElementById('s-files').textContent = r.total_files.toLocaleString();
-  document.getElementById('s-strings').textContent = r.total_strings.toLocaleString();
-  document.getElementById('s-translated').textContent = r.translated_strings.toLocaleString();
-  document.getElementById('s-reviewed').textContent = r.reviewed_files.toLocaleString();
-  const pct = r.total_strings > 0 ? (r.translated_strings / r.total_strings) : 0;
-  const circ = document.getElementById('progressRing');
-  const circumference = 2 * Math.PI * 15.9;
-  circ.style.strokeDasharray = `${circumference} ${circumference}`;
-  circ.style.strokeDashoffset = circumference * (1 - pct);
-  circ.style.stroke = pct > 0.8 ? 'var(--green)' : pct > 0.3 ? 'var(--yellow)' : 'var(--accent)';
+  const r = await fetch('/api/stats?' + srcParam()).then(r => r.json());
+  updateStatsFromObj(r);
 }
 
 // ── File list ─────────────────────────────────────────────────────────────────
@@ -573,7 +659,7 @@ async function loadSearchResults() {
     document.getElementById('pagination').innerHTML = '';
     return;
   }
-  const params = new URLSearchParams({ q: searchTerm, page: currentPage, per_page: PER_PAGE });
+  const params = new URLSearchParams({ q: searchTerm, page: currentPage, per_page: PER_PAGE, source: sourceTab });
   const data = await fetch('/api/search?' + params).then(r => r.json());
   renderSearchResults(data.results, data.total);
 }
@@ -589,6 +675,7 @@ function renderSearchResults(results, total) {
       return `<div class="file-item" onclick="openFile(${r.file_id}, ${r.string_index})">
         <div class="file-name" title="${escapeHtml(r.filename)}">${escapeHtml(r.filename)}</div>
         <div class="file-meta">
+          ${sourceTab === 'all' ? sourceTagHtml(r.file_kind) : ''}
           <span>${escapeHtml(r.name_field || '—')} • #${r.string_index}</span>
         </div>
         <div class="search-snippet">${snippet}</div>
@@ -609,6 +696,9 @@ function setFilter(mode) {
   currentPage = 1;
   document.getElementById('btnAll').classList.toggle('active', mode === 'all');
   document.getElementById('btnUntranslated').classList.toggle('active', mode === 'untranslated');
+  document.getElementById('btnArchived').classList.toggle('active', mode === 'archived');
+  document.getElementById('btnArchiveAll').classList.toggle('hidden', mode === 'archived');
+  document.getElementById('btnUnarchiveAll').classList.toggle('hidden', mode !== 'archived');
   loadFiles();
 }
 
@@ -618,6 +708,8 @@ async function loadFiles() {
     per_page: PER_PAGE,
     search: searchTerm,
     only_untranslated: filterMode === 'untranslated',
+    archived: filterMode === 'archived' ? 'only' : 'hide',
+    source: sourceTab,
   });
   const data = await fetch('/api/files?' + params).then(r => r.json());
   renderFileList(data.files, data.total);
@@ -640,17 +732,25 @@ function renderFileList(files, total) {
             ? `<span class="pill pill-partial">${f.translated_count}/${f.string_count}</span>`
             : '<span class="pill pill-empty">0%</span>';
       const isActive = f.id === currentFileId ? ' active' : '';
-      const reviewCheck = `<label class="review-check" onclick="event.stopPropagation()" title="${isComplete ? 'Marcar como revisado' : 'Termine a tradução primeiro'}">
-          <input type="checkbox" ${f.reviewed ? 'checked' : ''} ${isComplete ? '' : 'disabled'}
+      const reviewCheck = `<label class="review-check" onclick="event.stopPropagation()" title="Marcar como revisado">
+          <input type="checkbox" ${f.reviewed ? 'checked' : ''}
                  onchange="toggleReviewed(${f.id}, this.checked)">
         </label>`;
+      const safeName = f.filename.replace(/'/g, "\\'");
+      const archiveBtn = filterMode === 'archived'
+        ? `<button class="file-icon-btn restore" onclick="event.stopPropagation(); unarchiveFile(${f.id})" title="Restaurar para a lista">↩</button>`
+        : `<button class="file-icon-btn archive" onclick="event.stopPropagation(); archiveFile(${f.id}, '${safeName}')" title="Arquivar (ocultar sem apagar)">📥</button>`;
       return `<div class="file-item${isActive}" onclick="openFile(${f.id})" data-id="${f.id}">
-        <button class="file-delete" onclick="event.stopPropagation(); deleteFile(${f.id}, '${f.filename.replace(/'/g, "\\'")}')" title="Remover do banco">✕</button>
+        <div class="file-actions">
+          ${archiveBtn}
+          <button class="file-icon-btn danger" onclick="event.stopPropagation(); deleteFile(${f.id}, '${safeName}')" title="Remover do banco">✕</button>
+        </div>
         <div class="file-name" title="${f.filename}">${f.filename}</div>
         <div class="file-meta">
           ${pill}
           ${reviewCheck}
           <div class="mini-bar"><div class="mini-bar-fill" style="width:${Math.min(pct*100,100).toFixed(1)}%"></div></div>
+          ${sourceTab === 'all' ? sourceTagHtml(f.file_kind) : ''}
           <span>${f.name_field || '—'}</span>
         </div>
       </div>`;
@@ -693,13 +793,13 @@ async function deleteFile(fileId, filename) {
 }
 
 async function deleteAllFiles() {
-  const stats = await fetch('/api/stats').then(r => r.json());
+  const stats = await fetch('/api/stats?' + srcParam()).then(r => r.json());
   if (stats.total_files === 0) {
     alert('Não há arquivos importados.');
     return;
   }
 
-  if (!confirm(`Excluir TODOS os ${stats.total_files.toLocaleString()} arquivo(s) e ${stats.translated_strings.toLocaleString()} tradução(ões) salva(s) do banco de dados?\n\nEsta ação não pode ser desfeita. Os arquivos .tr2 originais em disco não são afetados — você pode reimportá-los depois.`)) {
+  if (!confirm(`Excluir TODOS os ${stats.total_files.toLocaleString()} arquivo(s) da aba "${currentSourceLabel()}" e ${stats.translated_strings.toLocaleString()} tradução(ões) salva(s) do banco de dados?\n\nEsta ação não pode ser desfeita. Os arquivos .tr2 originais em disco não são afetados — você pode reimportá-los depois.`)) {
     return;
   }
   const typed = prompt(`Para confirmar, digite EXCLUIR:`);
@@ -708,7 +808,7 @@ async function deleteAllFiles() {
     return;
   }
 
-  const r = await fetch('/api/files', { method: 'DELETE' }).then(r => r.json());
+  const r = await fetch('/api/files?' + srcParam(), { method: 'DELETE' }).then(r => r.json());
   if (r.error) { alert(r.error); return; }
 
   currentFileId = null;
@@ -716,6 +816,63 @@ async function deleteAllFiles() {
   document.getElementById('noFile').style.display = 'flex';
   document.getElementById('editorArea').style.display = 'none';
 
+  loadFiles();
+  loadStats();
+}
+
+async function archiveFile(fileId, filename) {
+  const r = await fetch(`/api/files/${fileId}/archive`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ archived: true }),
+  }).then(r => r.json());
+  if (r.error) { alert(r.error); return; }
+
+  if (currentFileId === fileId) {
+    currentFileId = null;
+    currentFileInfo = null;
+    document.getElementById('noFile').style.display = 'flex';
+    document.getElementById('editorArea').style.display = 'none';
+  }
+
+  loadFiles();
+  loadStats();
+}
+
+async function unarchiveFile(fileId) {
+  const r = await fetch(`/api/files/${fileId}/archive`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ archived: false }),
+  }).then(r => r.json());
+  if (r.error) { alert(r.error); return; }
+  loadFiles();
+  loadStats();
+}
+
+async function archiveAllFiles() {
+  const stats = await fetch('/api/stats?' + srcParam()).then(r => r.json());
+  if (stats.total_files === 0) {
+    alert('Não há arquivos visíveis para arquivar.');
+    return;
+  }
+  if (!confirm(`Arquivar (ocultar) todos os ${stats.total_files.toLocaleString()} arquivo(s) visíveis da aba "${currentSourceLabel()}"?\n\nNada é apagado — as traduções ficam salvas e podem ser restauradas depois em "📥 Arquivados".`)) {
+    return;
+  }
+
+  const r = await fetch('/api/files/archive-all?' + srcParam(), { method: 'POST' }).then(r => r.json());
+  if (r.error) { alert(r.error); return; }
+
+  currentFileId = null;
+  currentFileInfo = null;
+  document.getElementById('noFile').style.display = 'flex';
+  document.getElementById('editorArea').style.display = 'none';
+
+  loadFiles();
+  loadStats();
+}
+
+async function unarchiveAllFiles() {
+  const r = await fetch('/api/files/unarchive-all?' + srcParam(), { method: 'POST' }).then(r => r.json());
+  if (r.error) { alert(r.error); return; }
   loadFiles();
   loadStats();
 }
@@ -761,14 +918,10 @@ async function openFile(fileId, jumpToIndex) {
 }
 
 function updateReviewCheckbox(fileInfo) {
-  const nonEmpty = fileInfo.string_count - (fileInfo.empty_count || 0);
-  const isComplete = nonEmpty > 0 && fileInfo.translated_count >= nonEmpty;
   const input = document.getElementById('editorReviewInput');
   input.checked = !!fileInfo.reviewed;
-  input.disabled = !isComplete;
-  document.getElementById('editorReviewCheck').title = isComplete
-    ? 'Marcar como revisado'
-    : 'Termine a tradução primeiro';
+  input.disabled = false;
+  document.getElementById('editorReviewCheck').title = 'Marcar como revisado';
 }
 
 async function toggleReviewed(fileId, reviewed) {
@@ -791,8 +944,8 @@ async function toggleReviewed(fileId, reviewed) {
 }
 
 async function approveAllCompleted() {
-  if (!confirm('Marcar como revisados todos os arquivos que já estão 100% traduzidos?')) return;
-  const r = await fetch('/api/files/review-all', { method: 'POST' }).then(r => r.json());
+  if (!confirm(`Marcar como revisados todos os arquivos da aba "${currentSourceLabel()}" que já estão 100% traduzidos?`)) return;
+  const r = await fetch('/api/files/review-all?' + srcParam(), { method: 'POST' }).then(r => r.json());
   alert(`${r.approved} arquivo(s) aprovado(s).`);
   if (currentFileId) {
     const data = await fetch(`/api/files/${currentFileId}/strings`).then(r => r.json());
@@ -889,7 +1042,7 @@ function scheduleSave(fileId, stringIndex, textarea) {
     if (row) row.classList.toggle('translated', val.trim() !== '');
 
     // Refresh stats quietly
-    if (r.stats) updateStatsFromObj(r.stats);
+    if (r.stats) loadStats();
 
     // Refresh file list item
     loadFiles();
@@ -908,15 +1061,21 @@ function scheduleDurationSave(fileId, stringIndex, input) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ duration_ms: val === '' ? null : parseInt(val, 10) }),
     }).then(r => r.json());
-    if (r.stats) updateStatsFromObj(r.stats);
+    if (r.stats) loadStats();
   }, 600);
 }
 
+function currentSourceLabel() {
+  return SOURCES.find(s => s.key === sourceTab).label;
+}
+
 function updateStatsFromObj(r) {
+  if (r.sources) renderSourceTabs(r.sources);
   document.getElementById('s-files').textContent = r.total_files.toLocaleString();
   document.getElementById('s-strings').textContent = r.total_strings.toLocaleString();
   document.getElementById('s-translated').textContent = r.translated_strings.toLocaleString();
   document.getElementById('s-reviewed').textContent = r.reviewed_files.toLocaleString();
+  document.getElementById('s-archived').textContent = (r.archived_files || 0).toLocaleString();
   const pct = r.total_strings > 0 ? r.translated_strings / r.total_strings : 0;
   const circ = document.getElementById('progressRing');
   const circumference = 2 * Math.PI * 15.9;
@@ -1336,27 +1495,78 @@ async function startPresExtract() {
   presPollTimer = setInterval(() => pollPres('presExtract', 'btnStartPresExtract'), 400);
 }
 
+// Each target is a separate container with its own extraction folder and
+// endpoint; files of the other source are never sent (see db.SOURCES).
+const DATA_DEFAULT_DIR = {{ data_default_dir|default('')|tojson }};
+const APPLY_TARGETS = {
+  bin:  { file: 'bin.qpck',  undo: 'undo_bin.json',  endpoint: '/api/pres/apply', browse: 'bin-qpck-open',
+          dirLabel: 'Pasta de trabalho (a mesma da extração)', dirHint: 'C:\\...\\locale_en' },
+  data: { file: 'data.qpck', undo: 'undo_data.json', endpoint: '/api/data/apply', browse: 'data-qpck-open',
+          dirLabel: 'Pasta das tabelas do data.qpck (gerada por data-extract)', dirHint: DATA_DEFAULT_DIR },
+};
+let applyTarget = 'bin';
+let applyPaths = { bin: { qpck: '', dir: '' }, data: { qpck: '', dir: DATA_DEFAULT_DIR } };
+try { Object.assign(applyPaths, JSON.parse(localStorage.getItem('applyPaths') || '{}')); } catch (e) {}
+
+function saveApplyPaths() {
+  applyPaths[applyTarget] = {
+    qpck: document.getElementById('applyQpckPath').value.trim(),
+    dir: document.getElementById('applyOutDir').value.trim(),
+  };
+  try { localStorage.setItem('applyPaths', JSON.stringify(applyPaths)); } catch (e) {}
+}
+
+function setApplyTarget(target) {
+  if (!document.getElementById('presApplyModal').classList.contains('hidden')) saveApplyPaths();
+  applyTarget = target;
+  const t = APPLY_TARGETS[target];
+  document.getElementById('btnApplyTargetBin').classList.toggle('active', target === 'bin');
+  document.getElementById('btnApplyTargetData').classList.toggle('active', target === 'data');
+  document.getElementById('applyTargetName').textContent = t.file;
+  document.getElementById('applyTargetFile').textContent = t.file;
+  document.getElementById('applyUndoName').textContent = t.undo;
+  document.getElementById('applyQpckLabel').textContent = t.file;
+  document.getElementById('applyOutDirLabel').textContent = t.dirLabel;
+  document.getElementById('applyOutDir').placeholder = t.dirHint;
+  const qpck = document.getElementById('applyQpckPath');
+  qpck.placeholder = 'C:\\...\\GOD EATER RESURRECTION\\' + t.file;
+  let { qpck: q, dir: d } = applyPaths[target] || {};
+  // same install folder: derive one container's path from the other's
+  const other = applyPaths[target === 'bin' ? 'data' : 'bin'].qpck;
+  if (!q && other) q = other.replace(/(bin|data)\.qpck$/i, t.file);
+  qpck.value = q || '';
+  document.getElementById('applyOutDir').value = d || '';
+}
+
 function openPresApplyModal() {
   document.getElementById('presApplyModal').classList.remove('hidden');
   document.getElementById('presApplyProgress').style.display = 'none';
   document.getElementById('btnStartPresApply').disabled = false;
   document.getElementById('presApplyErrors').textContent = '';
-  // reaproveita os caminhos já digitados na extração
+  // reaproveita os caminhos já digitados na extração do bin
   const q = document.getElementById('presQpckPath').value.trim();
   const o = document.getElementById('presOutDir').value.trim();
-  if (q && !document.getElementById('applyQpckPath').value) document.getElementById('applyQpckPath').value = q;
-  if (o && !document.getElementById('applyOutDir').value) document.getElementById('applyOutDir').value = o;
+  if (q && !applyPaths.bin.qpck) applyPaths.bin.qpck = q;
+  if (o && !applyPaths.bin.dir) applyPaths.bin.dir = o;
+  document.getElementById('applyOtherSourceNote').classList.toggle('hidden', !['tr2', 'gecv'].includes(sourceTab));
+  applyTarget = sourceTab === 'data' ? 'data' : 'bin';
+  setApplyTarget(applyTarget);
 }
 
 async function startPresApply() {
+  const t = APPLY_TARGETS[applyTarget];
   const qpck_path = document.getElementById('applyQpckPath').value.trim();
   const folder = document.getElementById('applyOutDir').value.trim();
-  if (!qpck_path || !folder) { alert('Informe o bin.qpck e a pasta de trabalho'); return; }
+  if (!qpck_path || !folder) { alert(`Informe o ${t.file} e a pasta de trabalho`); return; }
+  if (!qpck_path.toLowerCase().endsWith(t.file)) {
+    if (!confirm(`O caminho não termina em ${t.file}. Aplicar mesmo assim?\n\n${qpck_path}`)) return;
+  }
+  saveApplyPaths();
 
   document.getElementById('btnStartPresApply').disabled = true;
   document.getElementById('presApplyProgress').style.display = 'flex';
 
-  const r = await fetch('/api/pres/apply', {
+  const r = await fetch(t.endpoint, {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({ qpck_path, folder }),
   }).then(r => r.json());
@@ -1382,6 +1592,7 @@ async function pollPres(prefix, btnId) {
     if (r.unique_files !== undefined) msg = `Extraídos ${r.unique_files} arquivo(s) (${r.occurrences} ocorrências)`;
     if (r.imported !== undefined) msg = `Importados ${r.imported} arquivo(s)`;
     if (r.containers !== undefined) msg = r.message || `Aplicado em ${r.containers} container(es)`;
+    else if (r.message) msg = r.message;
     document.getElementById(prefix + 'Text').textContent = msg;
     loadFiles(); loadStats();
   }

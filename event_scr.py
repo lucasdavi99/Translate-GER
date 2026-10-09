@@ -32,8 +32,17 @@ overwriting the extended one early. In practice that was worse: the voice
 track is untouched, so accumulating that push across a whole scene leaves
 every later caption trailing further and further behind what's being said.
 Current approach only grows `duration_ms`, capped so it never reaches the
-next schedule entry's original time — the caption gets to use whatever gap
+next *caption's* trigger time — the caption gets to use whatever gap
 already existed after it, but the rest of the timeline never moves.
+
+The cap is measured against the next caption only, not the next schedule
+entry of any kind: ~20% of the studio's own captions (414 of 2129 in
+bin.qpck) already outlast the gap to the next camera/effect/fade command,
+so those commands evidently don't clear the caption. Capping against them
+used to clamp most manual overrides — often *below* the studio duration
+(e.g. 2450ms -> 466ms because a Screen_Fade sat 0.5s later). For the same
+reason the cap is never allowed to go below the original duration; only an
+explicit smaller target does that.
 
 Everything not touched is preserved byte-for-byte: the file is decoded with
 latin-1 (a lossless 1:1 byte<->codepoint mapping, since most of the file
@@ -100,21 +109,24 @@ def parse_event_scr(raw: bytes) -> dict:
 
 def _cap_duration(cap: dict, schedule: list, triggers: dict, new_duration: int,
                    buffer_ms: int, floor: int = 0) -> int | None:
-    """Cap `new_duration` so it never reaches the next (unmoved) schedule
-    entry's time minus `buffer_ms` — the shared safety net both duration
-    functions rely on, since nothing else stops the next caption/camera cut
-    from overwriting an extended caption early. Returns None if this caption
-    has no schedule trigger at all (nothing to cap it against).
+    """Cap `new_duration` so it never reaches the next (unmoved) caption's
+    trigger time minus `buffer_ms` — the shared safety net both duration
+    functions rely on, so an extended line doesn't run over the next spoken
+    one. The cap itself never goes below the original duration (see module
+    docstring); a smaller `new_duration` passes through untouched. Returns
+    None if this caption has no schedule trigger at all (nothing to cap it
+    against).
     """
     cid = cap['id']
     if cid not in triggers:
         return None
-    trigger_idx = triggers[cid]
-    if trigger_idx + 1 < len(schedule):
-        trigger_time = schedule[trigger_idx]['value']
-        next_time = schedule[trigger_idx + 1]['value']
-        available_ms = (next_time - trigger_time) * 1000.0 - buffer_ms
-        new_duration = min(new_duration, int(available_ms))
+    trigger_time = schedule[triggers[cid]]['value']
+    later = [schedule[i]['value'] for i in triggers.values()
+             if schedule[i]['value'] > trigger_time]
+    if later:
+        available_ms = (min(later) - trigger_time) * 1000.0 - buffer_ms
+        limit = max(int(available_ms), cap['duration_ms'])
+        new_duration = min(new_duration, limit)
     return max(new_duration, floor)
 
 
@@ -168,7 +180,7 @@ def apply_durations(parsed: dict, target_ms_by_row: dict, buffer_ms: int = 100) 
     manual-override path (see db.strings.duration_ms_override): unlike
     `stretch_captions`, a target here can legitimately be smaller than the
     original (the user is choosing it directly, not multiplying a ratio), so
-    there's no floor at the original duration — only the same next-event cap.
+    there's no floor at the original duration — only the same next-caption cap.
     """
     text = parsed['text']
     schedule = parsed['schedule']

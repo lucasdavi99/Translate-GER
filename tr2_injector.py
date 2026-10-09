@@ -16,6 +16,31 @@ def _encode_cell(text: str, ctype: str) -> bytes:
     return text.encode('utf-8', errors='replace') + b'\x00'
 
 
+PAGE_TABLE_MARK = 0xFFFF
+
+
+def _rebuild_page_table(prefix: str, texts: list, ctype: str) -> str:
+    """tutorial_text rows open with U+FFFF, one UTF-16 unit per slot, U+FFFF:
+    the byte offset of each slot (hint page) from the start of the row. The
+    game cuts each page at these offsets rather than at the terminator, so a
+    copy kept verbatim slices translated hints at the English lengths
+    ("...a troca mai" / "conveniente." on the next page). Verified against
+    every row of tutorial_text and tutorial_text_PS4. Any other prefix shape
+    is returned unchanged."""
+    units = [ord(ch) for ch in prefix]
+    if (ctype not in ('UTF-16', 'UTF-16LE') or len(units) != len(texts) + 2
+            or units[0] != PAGE_TABLE_MARK or units[-1] != PAGE_TABLE_MARK):
+        return prefix
+    pos = len(units) * 2
+    table = []
+    for text in texts:
+        if pos >= 0xD800:  # would land in the surrogate range / overflow a unit
+            raise ValueError(f"Linha de dica grande demais para a tabela de páginas ({pos} bytes)")
+        table.append(pos)
+        pos += len(_encode_cell(text, ctype))
+    return chr(PAGE_TABLE_MARK) + ''.join(chr(u) for u in table) + chr(PAGE_TABLE_MARK)
+
+
 def encoding_issues(json_path: str, original_tr2_path: str) -> list:
     """Translations that the target column cannot represent.
 
@@ -99,18 +124,16 @@ def _build_editable_column(col: dict, translations: dict) -> bytes:
         if not cells[base]['valid']:
             continue  # whole row absent, like GECV's invalid_offset_list
         offsets[row] = cursor
+        texts = []
         for a in range(effective_array):
-            cell = cells[base + a]
             text = translations.get((col['id'], base + a))
-            if not text:
-                text = cell['text']
-            # The opaque cursor marker stripped at parse time (see
-            # _split_cursor_prefix) isn't something a translator edits — it's
-            # never in `text` either way, so it has to be glued back on here,
-            # from the same cell that had it split off, whether or not this
-            # slot was translated.
-            full_text = cell.get('prefix', '') + text
-            encoded = _encode_cell(full_text, col['type'])
+            texts.append(text or cells[base + a]['text'])
+        # The marker stripped at parse time (see _split_cursor_prefix) isn't
+        # something a translator edits, so it's glued back onto slot 0 here —
+        # but rebuilt, not copied, when it is a page table.
+        prefix = _rebuild_page_table(cells[base].get('prefix', ''), texts, col['type'])
+        for a, text in enumerate(texts):
+            encoded = _encode_cell((prefix if a == 0 else '') + text, col['type'])
             body += encoded
             cursor += len(encoded)
 

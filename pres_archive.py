@@ -306,6 +306,12 @@ def apply_locale_tr2(qpck_path: str, out_dir: str, keys=None, durations=None, pr
                 for occ, payload, usize, key in items:
                     parsed = parse_pres(blob)
                     entry = parsed['countries'][occ['country']]['sets'][occ['set']]['entries'][occ['entry_index']]
+                    # A manifest built from another game version points at
+                    # some other entry here — refuse instead of overwriting it.
+                    expected = selected[key].get('locale_path')
+                    if expected and expected not in entry['names']:
+                        raise ValueError(f"{key}: entrada {occ['entry_index']} é "
+                                         f"{entry['names'][:1]}, não {expected}")
                     blob = replace_payload(blob, entry, payload, new_usize=usize)
                 _verify_container(blob, items)
 

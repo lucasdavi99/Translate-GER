@@ -139,3 +139,16 @@ jogo está de volta ao estado normal (sem nenhuma injeção).
    "Chinese Translation for GER" no Nexus, grupo CODE EATER) como base e
    só trocar o conteúdo chinês por português, já que a infraestrutura
    deles é comprovadamente funcional.
+
+## 6. Atualização (2026-10-09): resolvido sem patch em tempo real e sem o mod chinês
+
+- O texto embutido no `GER.exe` é traduzido com um patch estático no próprio
+  arquivo (`exe_text.py`, `main.py exe-apply`): o texto PT-BR vai para uma
+  seção nova `.ptbr` e só os ponteiros EN da tabela de mensagens são
+  redirecionados. Os endereços `0x1AD034`/`0x1AD04C` e as DLLs de hook não são
+  mais necessários. Testado no jogo: o exe modificado abre normalmente.
+- Os itens do menu inicial e do menu de opções são imagens no `bin.qpck`
+  (`texture_tool.py`, `main.py tex-import`). Detalhes nas seções 6 e 7 do
+  README.
+- O mod chinês serviu só de referência (comparação de arquivos); o que foi
+  aprendido com ele está salvo em `textures_ptbr/texturas_alteradas_mod_chines*.tsv`.

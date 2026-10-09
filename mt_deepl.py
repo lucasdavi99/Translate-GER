@@ -152,6 +152,12 @@ def run(api_key=None, limit=None, char_budget=None, dry_run=False, file_id=None,
 
     budget = char_budget if char_budget is not None else remaining
     rows = db.get_untranslated_originals(file_id=file_id)
+    # a per-file run stays inside that file's source group (bin/data/...),
+    # same as a manual save does
+    kinds = None
+    if file_id:
+        with db.get_conn() as conn:
+            kinds = db._kinds_of_file(conn, file_id)
     candidates = [r for r in rows if is_translatable(r['original'])]
     if limit:
         candidates = candidates[:limit]
@@ -173,7 +179,7 @@ def run(api_key=None, limit=None, char_budget=None, dry_run=False, file_id=None,
         else:
             translated = translate_batch([b['original'] for b in batch], api_key)
             pairs = list(zip([b['original'] for b in batch], translated))
-            stats['applied'] += db.apply_translations_bulk(pairs, origin='mt')
+            stats['applied'] += db.apply_translations_bulk(pairs, origin='mt', kinds=kinds)
             stats['sent'] += len(batch)
             stats['chars'] += batch_chars
             # tally only what actually went over the wire

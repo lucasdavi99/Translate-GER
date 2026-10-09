@@ -55,7 +55,9 @@ _import_lock = threading.Lock()
 
 @app.route('/')
 def index():
-    return render_template('index.html')
+    # where `main.py data-extract` put the data.qpck tables (NORN/showpiece)
+    data_default_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data_en')
+    return render_template('index.html', data_default_dir=data_default_dir)
 
 
 # ── Native filesystem pickers ─────────────────────────────────────────────────
@@ -112,9 +114,14 @@ def api_browse_qpck_save():
 
 # ── Stats ─────────────────────────────────────────────────────────────────────
 
+def _req_kinds():
+    """file_kinds for the ?source= tab the UI is on (None = all sources)."""
+    return db.source_kinds(request.args.get('source', 'all'))
+
+
 @app.route('/api/stats')
 def api_stats():
-    return jsonify(db.get_stats())
+    return jsonify(db.get_stats(_req_kinds()))
 
 
 # ── Files list ────────────────────────────────────────────────────────────────
@@ -125,12 +132,18 @@ def api_files():
     per_page = int(request.args.get('per_page', 100))
     search = request.args.get('search', '')
     only_untranslated = request.args.get('only_untranslated', 'false') == 'true'
+    # 'hide' (default): only non-archived files. 'only': only archived
+    # files. 'all': no filtering on archived status either way.
+    archived = request.args.get('archived', 'hide')
 
     files, total = db.get_files(
         page=page,
         per_page=per_page,
         search=search,
         only_untranslated=only_untranslated,
+        only_archived=(archived == 'only'),
+        include_archived=(archived == 'all'),
+        file_kind=_req_kinds(),
     )
     return jsonify({'files': files, 'total': total, 'page': page, 'per_page': per_page})
 
@@ -145,7 +158,7 @@ def api_search():
     if not query:
         return jsonify({'results': [], 'total': 0, 'page': page, 'per_page': per_page})
 
-    results, total = db.search_strings(query, page=page, per_page=per_page)
+    results, total = db.search_strings(query, page=page, per_page=per_page, file_kind=_req_kinds())
     return jsonify({'results': results, 'total': total, 'page': page, 'per_page': per_page})
 
 
@@ -165,15 +178,42 @@ def api_delete_file(file_id):
     ok = db.delete_file(file_id)
     if not ok:
         return jsonify({'error': 'Arquivo não encontrado'}), 404
-    stats = db.get_stats()
+    stats = db.get_stats(_req_kinds())
     return jsonify({'ok': True, 'stats': stats})
 
 
 @app.route('/api/files', methods=['DELETE'])
 def api_delete_all_files():
-    count = db.delete_all_files()
-    stats = db.get_stats()
+    kinds = _req_kinds()
+    count = db.delete_all_files(kinds)
+    stats = db.get_stats(kinds)
     return jsonify({'ok': True, 'deleted': count, 'stats': stats})
+
+
+# ── Archive (hide without deleting) ──────────────────────────────────────────
+
+@app.route('/api/files/<int:file_id>/archive', methods=['PUT'])
+def api_set_archived(file_id):
+    data = request.get_json()
+    archived = bool(data.get('archived', True))
+    ok = db.set_archived(file_id, archived)
+    if not ok:
+        return jsonify({'error': 'Arquivo não encontrado'}), 404
+    return jsonify({'ok': True, 'stats': db.get_stats(_req_kinds())})
+
+
+@app.route('/api/files/archive-all', methods=['POST'])
+def api_archive_all():
+    kinds = _req_kinds()
+    count = db.archive_all(kinds)
+    return jsonify({'ok': True, 'archived': count, 'stats': db.get_stats(kinds)})
+
+
+@app.route('/api/files/unarchive-all', methods=['POST'])
+def api_unarchive_all():
+    kinds = _req_kinds()
+    count = db.unarchive_all(kinds)
+    return jsonify({'ok': True, 'unarchived': count, 'stats': db.get_stats(kinds)})
 
 
 # ── Review gate ────────────────────────────────────────────────────────────────
@@ -184,14 +224,15 @@ def api_set_reviewed(file_id):
     reviewed = bool(data.get('reviewed', False))
     ok = db.set_reviewed(file_id, reviewed)
     if not ok:
-        return jsonify({'error': 'Arquivo não está 100% traduzido'}), 400
-    return jsonify({'ok': True, 'stats': db.get_stats()})
+        return jsonify({'error': 'Arquivo não encontrado'}), 400
+    return jsonify({'ok': True, 'stats': db.get_stats(_req_kinds())})
 
 
 @app.route('/api/files/review-all', methods=['POST'])
 def api_review_all():
-    approved = db.review_all_completed()
-    return jsonify({'ok': True, 'approved': approved, 'stats': db.get_stats()})
+    kinds = _req_kinds()
+    approved = db.review_all_completed(kinds)
+    return jsonify({'ok': True, 'approved': approved, 'stats': db.get_stats(kinds)})
 
 
 # ── Save a translation ────────────────────────────────────────────────────────
@@ -205,7 +246,7 @@ def api_save_translation(file_id, string_index):
         raw = data.get('duration_ms')
         duration_ms = int(raw) if raw not in (None, '') else None
         db.update_duration_override(file_id, string_index, duration_ms)
-    stats = db.get_stats()
+    stats = db.get_stats(_req_kinds())
     return jsonify({'ok': True, 'stats': stats})
 
 
@@ -330,11 +371,13 @@ def api_export_file(file_id):
     file_info = db.get_file_by_id(file_id)
     if not file_info:
         return jsonify({'error': 'Arquivo não encontrado'}), 404
-    if not db.is_file_reviewed_and_complete(file_id):
-        return jsonify({'error': 'Arquivo precisa estar 100% traduzido e revisado para exportar'}), 400
+    if not db.is_file_reviewed(file_id):
+        return jsonify({'error': 'Arquivo precisa estar revisado para exportar'}), 400
 
     if file_info['file_kind'] in ('gecv_str', 'gecv_title'):
         return _export_gecv_file(file_info)
+    if file_info['file_kind'] == 'exe_str':
+        return jsonify({'error': 'Texto do GER.exe é aplicado direto no jogo: python main.py exe-apply <GER.exe>'}), 400
 
     strings = db.get_file_strings(file_id)
     translated_by_index = {s['string_index']: s['translated'] for s in strings}
@@ -438,7 +481,7 @@ def api_gecv_import():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-    return jsonify({'ok': True, 'imported': imported, 'stats': db.get_stats()})
+    return jsonify({'ok': True, 'imported': imported, 'stats': db.get_stats(_req_kinds())})
 
 
 @app.route('/api/gecv/harvest-import', methods=['POST'])
@@ -459,7 +502,7 @@ def api_gecv_harvest_import():
         checkpoint = json.load(f)
 
     updated = db.apply_harvested_originals(files[0]['id'], checkpoint)
-    return jsonify({'ok': True, 'updated': updated, 'stats': db.get_stats()})
+    return jsonify({'ok': True, 'updated': updated, 'stats': db.get_stats(_req_kinds())})
 
 
 @app.route('/api/browse/gecv-str-open')
@@ -560,9 +603,9 @@ def _do_batch_export(output_folder):
     # .qpck batch — they have their own export route and their own 'package'
     # assembly step. 'tr2' is the legacy data.qpck import; 'pres_tr2' is the
     # current bin.qpck pipeline — both share the same .tr2 injection format.
-    # Only export files that are 100% complete AND reviewed (empty-original
-    # strings don't count as pending)
-    to_export, _total = db.get_files(page=1, per_page=999999, only_completed=True,
+    # Only export files marked reviewed — review is a manual sign-off, not
+    # gated on 100% translation (some fields are legitimately left untranslated).
+    to_export, _total = db.get_files(page=1, per_page=999999,
                                       only_reviewed=True, file_kind=('tr2', 'pres_tr2'))
 
     with _export_lock:
@@ -696,9 +739,9 @@ def _do_qpck_build(extraction_dir, output_qpck):
 
     files, _ = db.get_files(page=1, per_page=999999, only_untranslated=False, file_kind='tr2')
     candidates = [f for f in files if f['translated_count'] > 0]
-    to_inject = [f for f in candidates if db.is_file_reviewed_and_complete(f['id'])]
+    to_inject = [f for f in candidates if db.is_file_reviewed(f['id'])]
     skip_errors = [
-        f"{f['filename']}: pendente de revisão ou tradução incompleta"
+        f"{f['filename']}: pendente de revisão"
         for f in candidates if f not in to_inject
     ]
 
@@ -886,8 +929,10 @@ def _do_pres_apply(qpck_path, out_dir):
     import tempfile as _tf
     try:
         manifest = pres_archive.load_manifest(out_dir)['files']
+        # include_archived: archiving only hides a file from the list — its
+        # translation still has to reach the game.
         files, _ = db.get_files(page=1, per_page=999999, only_untranslated=False,
-                                file_kind='pres_tr2')
+                                file_kind='pres_tr2', include_archived=True)
         by_name = {f['filename']: f for f in files}
 
         touched = []
@@ -902,11 +947,11 @@ def _do_pres_apply(qpck_path, out_dir):
             if row_overrides:
                 duration_targets[key] = {str(row): ms for row, ms in row_overrides.items()}
 
-            text_approved = db.is_file_reviewed_and_complete(finfo['id'])
+            text_approved = db.is_file_reviewed(finfo['id'])
             if finfo['translated_count'] and not text_approved:
                 with _pres_lock:
                     _pres_state['errors'].append(
-                        f"{finfo['filename']}: pendente de revisão ou tradução incompleta"
+                        f"{finfo['filename']}: pendente de revisão"
                     )
 
             if not (finfo['translated_count'] and text_approved) and not row_overrides:
@@ -917,17 +962,25 @@ def _do_pres_apply(qpck_path, out_dir):
             # needs its container touched, but must keep the original text.
             translated_by_index = ({s['string_index']: s['translated'] for s in strings}
                                     if text_approved else {})
-            orig = parse_tr2(path)
-            json_data = {
-                'metadata': orig['metadata'],
-                'strings': [{**s, 'translated': translated_by_index.get(s['id'], '')}
-                            for s in orig['strings']],
-            }
-            with _tf.NamedTemporaryFile(suffix='.json', delete=False, mode='w', encoding='utf-8') as jf:
-                json.dump(json_data, jf, ensure_ascii=False)
-                tmp = jf.name
-            inject_tr2(tmp, path, path)
-            os.unlink(tmp)
+            try:
+                orig = parse_tr2(path)
+                json_data = {
+                    'metadata': orig['metadata'],
+                    'strings': [{**s, 'translated': translated_by_index.get(s['id'], '')}
+                                for s in orig['strings']],
+                }
+                with _tf.NamedTemporaryFile(suffix='.json', delete=False, mode='w', encoding='utf-8') as jf:
+                    json.dump(json_data, jf, ensure_ascii=False)
+                    tmp = jf.name
+                inject_tr2(tmp, path, path)
+                os.unlink(tmp)
+            except Exception as e:
+                # One malformed .tr2 (e.g. a leftover sample/template table
+                # the parser can't handle) must not abort the whole run —
+                # every other file still needs to reach apply_locale_tr2.
+                with _pres_lock:
+                    _pres_state['errors'].append(f"{finfo['filename']}: {e}")
+                continue
             touched.append(key)
 
         if not touched:
@@ -1003,6 +1056,52 @@ def api_pres_apply():
     if not _start_pres(_do_pres_apply, (qpck_path, out_dir)):
         return jsonify({'error': 'Operação já em andamento'}), 409
     return jsonify({'ok': True})
+
+
+def _do_data_apply(qpck_path, out_dir):
+    import data_archive
+    try:
+        result = data_archive.apply_from_db(qpck_path, out_dir,
+                                            progress_cb=_pres_progress('aplicando'))
+        with _pres_lock:
+            _pres_state['errors'].extend(f"{n}: pendente de revisão" for n in result['pending'])
+            _pres_state['errors'].extend(result['rejected'])
+            _pres_state['result'] = {
+                'files': result['files'], 'undo': result['undo_path'],
+                'message': (f"Aplicado: {result['files']} tabela(s) no data.qpck"
+                            if result['files'] else 'nenhuma tradução revisada para aplicar'),
+            }
+    except Exception as e:
+        with _pres_lock:
+            _pres_state['errors'].append(str(e))
+    finally:
+        with _pres_lock:
+            _pres_state['running'] = False
+
+
+@app.route('/api/data/apply', methods=['POST'])
+def api_data_apply():
+    data = request.get_json()
+    qpck_path = (data.get('qpck_path') or '').strip()
+    out_dir = (data.get('folder') or '').strip()
+    if not qpck_path or not os.path.isfile(qpck_path):
+        return jsonify({'error': 'data.qpck inválido ou não encontrado'}), 400
+    if os.path.basename(qpck_path).lower() == 'bin.qpck':
+        return jsonify({'error': 'Esse é o bin.qpck — selecione o data.qpck'}), 400
+    if not out_dir or not os.path.isfile(os.path.join(out_dir, 'manifest.json')):
+        return jsonify({'error': 'Pasta sem manifest.json — use a pasta gerada por data-extract (data_en)'}), 400
+    if not _start_pres(_do_data_apply, (qpck_path, out_dir)):
+        return jsonify({'error': 'Operação já em andamento'}), 409
+    return jsonify({'ok': True})
+
+
+@app.route('/api/browse/data-qpck-open')
+def api_browse_data_qpck_open():
+    path = _native_dialog(
+        'open', title='Selecione o data.qpck do jogo',
+        filetypes=[('data.qpck', 'data.qpck'), ('Arquivos .qpck', '*.qpck'), ('Todos', '*.*')],
+    )
+    return jsonify({'path': path})
 
 
 @app.route('/api/pres/status')

@@ -3,3 +3,5 @@ __pycache__/
 scratch_*
 *.log
 translations.db
+mod_dist/
+build/
