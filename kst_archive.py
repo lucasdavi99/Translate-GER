@@ -74,6 +74,58 @@ def extract(qpck_path: str, out_dir: str, country: int = 0, progress_cb=None) ->
             'skipped': sorted(skipped - set(manifest))}
 
 
+# Tables that exist only as stand-alone bin.qpck entries (no .pres twin to match by
+# content). English entry located by its text ("Devil's Tail", mission names...).
+EXTRA_STANDALONE = {'mission': 28389}
+
+
+def add_standalone(qpck_path: str, en_dir: str, extras=None) -> dict:
+    """The game loads each .kst from a stand-alone top-level BLZ4 entry; the copy
+    inside the .pres is not what it reads. Find those entries (byte-identical to
+    the English .kst already in en_dir) and record them as occurrences, and add
+    the `extras` tables that have no .pres twin. Run against an UNPATCHED
+    bin.qpck: stand-alone entries are only untouched English there."""
+    import hashlib
+    extras = EXTRA_STANDALONE if extras is None else extras
+    manifest = load_manifest(en_dir)
+    by_md5 = {}
+    for key, info in manifest.items():
+        with open(os.path.join(en_dir, info['file']), 'rb') as f:
+            by_md5[hashlib.md5(f.read()).hexdigest()] = key
+    entries = qpck_archive.read_index(qpck_path)
+    found = {}
+    with open(qpck_path, 'rb') as f:
+        for e in entries:
+            f.seek(e.offset)
+            data = f.read(e.size)
+            if data[:4] != b'blz4':
+                continue
+            try:
+                raw = blz4.unpack(data)
+            except Exception:
+                continue
+            if raw[:4] != b'kst1':
+                continue
+            key = by_md5.get(hashlib.md5(raw).hexdigest())
+            if key:
+                found.setdefault(key, []).append(e.index)
+            else:
+                for name, idx in extras.items():
+                    if e.index == idx:
+                        with open(os.path.join(en_dir, name + '.kst'), 'wb') as out:
+                            out.write(raw)
+                        manifest[name] = {'file': name + '.kst', 'locale_path': f'stand-alone entry {idx}',
+                                          'size': len(raw), 'occurrences': []}
+                        found.setdefault(name, []).append(e.index)
+    for key, idxs in found.items():
+        occ = [o for o in manifest[key]['occurrences'] if not o.get('standalone')]
+        occ += [{'qpck_index': i, 'standalone': True} for i in idxs]
+        manifest[key]['occurrences'] = occ
+    with open(os.path.join(en_dir, MANIFEST_NAME), 'w', encoding='utf-8') as f:
+        json.dump({'files': manifest}, f, ensure_ascii=False, indent=1)
+    return {k: v for k, v in found.items()}
+
+
 def load_manifest(folder: str) -> dict:
     with open(os.path.join(folder, MANIFEST_NAME), encoding='utf-8') as f:
         return json.load(f)['files']
@@ -92,6 +144,28 @@ def build_translated(src_path: str, translated_by_index: dict) -> bytes:
     if [s['text'] for s in reparsed['strings']] != texts:
         raise ValueError('kst reconstruído não confere com o texto pedido')
     return out
+
+
+LIMITS_NAME = 'limites.json'
+
+
+def _over_limit(src_dir: str, filename: str, strings) -> list:
+    """[(index, stored_len, limit)] for translations that exceed the size of
+    the game's fixed string buffer (see kst_limits). The game asserts and dies
+    on opening a save when one does not fit. No limits file -> no check."""
+    path = os.path.join(src_dir, LIMITS_NAME)
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding='utf-8') as f:
+        limits = json.load(f).get(filename, [])
+    bad = []
+    for r in strings:
+        i, text = r['string_index'], r['translated']
+        if text and i < len(limits) and limits[i] is not None:
+            stored = len(text.encode('utf-8')) + 1
+            if stored > limits[i]:
+                bad.append((i, stored, limits[i]))
+    return bad
 
 
 def translated_files(src_dir: str, out_dir: str, require_review: bool = True) -> dict:
@@ -114,6 +188,11 @@ def translated_files(src_dir: str, out_dir: str, require_review: bool = True) ->
             pending.append(info['file'])
             continue
         strings = db.get_file_strings(finfo['id'])
+        too_long = _over_limit(src_dir, info['file'], strings)
+        if too_long:
+            problems.append(f"{info['file']}: {len(too_long)} string(s) acima do limite do jogo, "
+                            f"p.ex. #{too_long[0][0]} ({too_long[0][1]} > {too_long[0][2]} bytes)")
+            continue
         try:
             out = build_translated(os.path.join(src_dir, info['file']),
                                    {r['string_index']: r['translated'] for r in strings})
@@ -132,7 +211,7 @@ def apply(qpck_path: str, folder: str, keys=None, progress_cb=None) -> dict:
     """Write the .kst files in `folder` (named by the manifest) into every
     recorded occurrence. Returns {'files', 'containers', 'errors', 'undo'}."""
     manifest = {k: v for k, v in load_manifest(folder).items() if keys is None or k in keys}
-    by_container, errors = {}, []
+    by_container, errors, standalone = {}, [], {}
     for key, info in manifest.items():
         path = os.path.join(folder, info['file'])
         if not os.path.exists(path):
@@ -145,7 +224,13 @@ def apply(qpck_path: str, folder: str, keys=None, progress_cb=None) -> dict:
             errors.append(f'{key}: {exc}')
             continue
         payload = blz4.pack(raw)
+        if blz4.unpack(payload) != raw:
+            errors.append(f'{key}: empacotamento BLZ4 nao confere')
+            continue
         for occ in info['occurrences']:
+            if occ.get('standalone'):
+                standalone[occ['qpck_index']] = payload
+                continue
             by_container.setdefault(occ['qpck_index'], []).append((occ, payload, len(raw), key, info))
 
     entries = qpck_archive.read_index(qpck_path)
@@ -173,5 +258,6 @@ def apply(qpck_path: str, folder: str, keys=None, progress_cb=None) -> dict:
                 errors.append(f'qpck idx {idx}: {exc}')
             if progress_cb:
                 progress_cb(n + 1, len(by_container))
+    patches.update(standalone)
     undo = qpck_archive.patch_entries(qpck_path, patches) if patches else {}
     return {'files': len(manifest), 'containers': len(patches), 'errors': errors, 'undo': undo}

@@ -10,6 +10,10 @@
      "country": 0,
      "set": 2,
      "entry_index": 0
+    },
+    {
+     "qpck_index": 47575,
+     "standalone": true
     }
    ]
   },
@@ -35,6 +39,10 @@
      "country": 0,
      "set": 2,
      "entry_index": 40
+    },
+    {
+     "qpck_index": 75870,
+     "standalone": true
     }
    ]
   },
@@ -60,6 +68,10 @@
      "country": 0,
      "set": 2,
      "entry_index": 5
+    },
+    {
+     "qpck_index": 86301,
+     "standalone": true
     }
    ]
   },
@@ -85,6 +97,21 @@
      "country": 0,
      "set": 2,
      "entry_index": 6
+    },
+    {
+     "qpck_index": 54782,
+     "standalone": true
+    }
+   ]
+  },
+  "mission": {
+   "file": "mission.kst",
+   "locale_path": "stand-alone entry 28389",
+   "size": 263978,
+   "occurrences": [
+    {
+     "qpck_index": 28389,
+     "standalone": true
     }
    ]
   }

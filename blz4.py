@@ -12,7 +12,7 @@ with what the game's loader expects:
           A length of 0 means "the remainder of the file is raw, unpacked".
 
 The chunking has one non-obvious twist. The payload is split with
-SplitBytes(data, 32768), which puts the *remainder* (len % 32768) first and
+SplitBytes(data, BLOCK_SIZE), which puts the *remainder* (len % BLOCK_SIZE) first and
 then the full 32KB blocks. When there is more than one block the writer emits
 the LAST block first and the rest after it, and the reader rotates them back
 (block_list[1:] + block_list[:1]). Get that rotation wrong and the file
@@ -23,7 +23,10 @@ import struct
 import zlib
 
 MAGIC = b'blz4'
-BLOCK_SIZE = 32768
+# The game's own files are split in 64 KB blocks (checked against ~29,500 original
+# entries: <64K -> 1 block, 64-96K -> 2, 146K -> 3). GECV's 32768 produced more
+# blocks than the loader expects for anything over 32 KB and crashed the game.
+BLOCK_SIZE = 65536
 HEADER_SIZE = 0x20
 
 
