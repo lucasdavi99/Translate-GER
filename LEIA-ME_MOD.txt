@@ -13,12 +13,24 @@ COMO INSTALAR
 1. Feche o jogo.
 2. Extraia esta pasta em qualquer lugar (o .exe precisa ficar junto da
    pasta "dados").
-3. Abra "Instalar Traducao PT-BR.exe" e escolha a opção 1.
+3. Abra "Instalar Traducao PT-BR.exe" e escolha a opção 1 ("Instalar").
    - O instalador encontra o jogo pela Steam. Se não encontrar, cole o
      caminho da pasta "GOD EATER RESURRECTION" quando ele pedir.
 4. No jogo, deixe o idioma em INGLÊS (a tradução ocupa o lugar do inglês).
 
 Espaço necessário: cerca de 2 GB livres no disco do jogo.
+
+
+COMO ATUALIZAR PARA UMA VERSÃO NOVA
+-----------------------------------
+Baixe o pacote novo, abra o "Instalar Traducao PT-BR.exe" dele e escolha a
+opção 1 ("Atualizar"). Você NÃO precisa desinstalar antes: o instalador
+mostra qual versão está instalada, desfaz a anterior sozinho e instala a
+nova. Se algo impedir a atualização (por exemplo, o jogo foi atualizado
+pela Steam), ele avisa ANTES de mexer em qualquer arquivo.
+Cada instalação deixa cerca de 2 GB de dados antigos no jogo; durante a
+atualização o instalador oferece liberar esse espaço (opção "s"). Se
+preferir, faça isso depois pela opção 3.
 
 
 COMO DESINSTALAR

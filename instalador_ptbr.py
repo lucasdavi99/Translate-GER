@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import sys
+from datetime import date
 
 import blz4
 import data_archive
@@ -105,6 +106,15 @@ class Game:
     def save_undo(self, undo):
         with open(self.undo_path, 'w', encoding='utf-8') as f:
             json.dump(undo, f)
+
+    def state(self):
+        """What is installed right now: {'installed', 'version', 'incomplete'}.
+        Installs made by older installers carry no version number."""
+        if not os.path.exists(self.undo_path):
+            return {'installed': False, 'version': None, 'incomplete': False}
+        undo = self.load_undo()
+        return {'installed': True, 'version': undo.get('versao'),
+                'incomplete': bool(undo.get('incompleta'))}
 
 
 def _sha256(path):
@@ -187,6 +197,8 @@ def install(game, mod):
         return False
 
     undo = game.load_undo()
+    undo['incompleta'] = True       # removed only when every step has finished
+    game.save_undo(undo)
 
     print('[1/5] GER.exe (menus, opções, dicas)...')
     exe_text.ensure_backup(game.exe)
@@ -239,7 +251,63 @@ def install(game, mod):
         _merge(undo['bin'], qpck_archive.patch_entries(game.bin, patches))
         game.save_undo(undo)
     print(f'      {len(patches)} texturas')
+    undo.pop('incompleta', None)
+    undo['versao'] = mod.info['versao']
+    undo['instalado_em'] = date.today().isoformat()
+    game.save_undo(undo)
     return True
+
+
+def _ask(question, default=False):
+    """Yes/no prompt; anything but an answer starting with s/y means `default`.
+    No console (EOF) also means `default`."""
+    try:
+        answer = input(f'{question} [{"S/n" if default else "s/N"}] ').strip().lower()
+    except EOFError:
+        return default
+    return default if not answer else answer[0] in 'sy'
+
+
+def install_or_update(game, mod, assume_yes=False):
+    """Install, or update an existing install. An update first undoes the
+    previous version (restoring the original entries), so nothing stale is
+    left behind, then installs the new one. All compatibility checks run
+    BEFORE anything is undone, so a refused update leaves the game as it was."""
+    check_game_closed(game)
+    state = game.state()
+    new = mod.info['versao']
+    if state['installed']:
+        old = state['version'] or 'sem número de versão'
+        if state['incomplete']:
+            print(f'Foi encontrada uma instalação INCOMPLETA (versão {old}), '
+                  'provavelmente interrompida. Ela será refeita do zero.')
+        elif state['version'] == new:
+            print(f'A tradução v{new} já está instalada.')
+            if not assume_yes and not _ask('Reinstalar mesmo assim?'):
+                return False
+        else:
+            print(f'Está instalada a versão {old}; este pacote traz a v{new}.')
+        print('A versão atual será desfeita automaticamente e a nova instalada em seguida.\n')
+
+    print('Conferindo a versão do jogo...')
+    _, problems = check(game, mod)
+    if problems:
+        print('\nNada foi alterado. A tradução NÃO pôde ser instalada:')
+        for p in problems:
+            print(f'  - {p}')
+        return False
+
+    if state['installed']:
+        print('Desfazendo a versão instalada...')
+        uninstall(game)
+        print()
+        if not assume_yes:
+            print('Cada instalação deixa cerca de 2 GB de dados antigos no jogo.')
+            if _ask('Liberar esse espaço agora? Demora alguns minutos e usa disco '
+                    'temporariamente.'):
+                compact(game)
+                print()
+    return install(game, mod)
 
 
 def uninstall(game):
@@ -302,18 +370,37 @@ def main():
     game = Game(folder)
     print(f'Jogo: {game.dir}\n')
 
+    state = game.state()
+    if state['installed']:
+        ver = f"v{state['version']}" if state['version'] else 'versão anterior (sem número de versão)'
+        extra = ' (INCOMPLETA, refaça a instalação)' if state['incomplete'] else ''
+        print(f'Tradução instalada neste jogo: {ver}{extra}')
+        if state['version'] == mod.info['versao'] and not state['incomplete']:
+            print(f"Este pacote é a mesma versão (v{mod.info['versao']}).")
+        else:
+            print(f"Este pacote traz a v{mod.info['versao']}.")
+    else:
+        print('Tradução instalada neste jogo: nenhuma.')
+
     if '--instalar' in flags:
         choice = '1'
     elif '--desinstalar' in flags:
         choice = '2'
     else:
-        print('1) Instalar / atualizar a tradução')
-        print('2) Desinstalar (voltar ao inglês original)')
-        print('3) Compactar arquivos do jogo (libera espaço; só com a tradução desinstalada)')
-        choice = input('\nEscolha: ').strip()
+        print('\nO que deseja fazer?')
+        if state['installed']:
+            print('  1) Atualizar para esta versão   (desfaz a versão atual e instala a nova;')
+            print('                                   você NÃO precisa desinstalar antes)')
+        else:
+            print('  1) Instalar a tradução')
+        print('  2) Desinstalar                  (volta o jogo ao inglês original)')
+        print('  3) Liberar espaço em disco      (só funciona com a tradução desinstalada)')
+        print('\nFeche o jogo e a Steam em segundo plano antes de continuar.')
+        choice = input('\nEscolha (1, 2 ou 3): ').strip()
 
-    ok = {'1': lambda: install(game, mod), '2': lambda: uninstall(game),
-          '3': lambda: compact(game)}.get(choice, lambda: False)()
+    ok = {'1': lambda: install_or_update(game, mod, assume_yes='--instalar' in flags),
+          '2': lambda: uninstall(game),
+          '3': lambda: compact(game)}.get(choice, lambda: print('Opção inválida.'))()
     if ok and choice == '1':
         print('\nPronto! Abra o jogo com o idioma em INGLÊS para ver a tradução.')
     elif ok:
