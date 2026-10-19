@@ -1,0 +1,92 @@
+{
+ "files": {
+  "mission_trial": {
+   "file": "mission_trial.kst",
+   "locale_path": "bin/resconv_pc/data/Locale/exported/en/mission_trial.kst",
+   "size": 40961,
+   "occurrences": [
+    {
+     "qpck_index": 47557,
+     "country": 0,
+     "set": 2,
+     "entry_index": 0
+    }
+   ]
+  },
+  "article_ex": {
+   "file": "article_ex.kst",
+   "locale_path": "bin/resconv_pc/data/Locale/exported/en/article_ex.kst",
+   "size": 130791,
+   "occurrences": [
+    {
+     "qpck_index": 54714,
+     "country": 0,
+     "set": 2,
+     "entry_index": 17
+    },
+    {
+     "qpck_index": 82643,
+     "country": 0,
+     "set": 2,
+     "entry_index": 40
+    },
+    {
+     "qpck_index": 85459,
+     "country": 0,
+     "set": 2,
+     "entry_index": 40
+    }
+   ]
+  },
+  "skill": {
+   "file": "skill.kst",
+   "locale_path": "bin/resconv_pc/data/Locale/exported/en/skill.kst",
+   "size": 139464,
+   "occurrences": [
+    {
+     "qpck_index": 54714,
+     "country": 0,
+     "set": 2,
+     "entry_index": 35
+    },
+    {
+     "qpck_index": 84352,
+     "country": 0,
+     "set": 2,
+     "entry_index": 216
+    },
+    {
+     "qpck_index": 91935,
+     "country": 0,
+     "set": 2,
+     "entry_index": 5
+    }
+   ]
+  },
+  "skill_effect": {
+   "file": "skill_effect.kst",
+   "locale_path": "bin/resconv_pc/data/Locale/exported/en/skill_effect.kst",
+   "size": 31851,
+   "occurrences": [
+    {
+     "qpck_index": 54714,
+     "country": 0,
+     "set": 2,
+     "entry_index": 36
+    },
+    {
+     "qpck_index": 84352,
+     "country": 0,
+     "set": 2,
+     "entry_index": 217
+    },
+    {
+     "qpck_index": 91935,
+     "country": 0,
+     "set": 2,
+     "entry_index": 6
+    }
+   ]
+  }
+ }
+}

@@ -20,6 +20,7 @@ texto em inglês.
 | Origem | O que tem | Como é traduzido |
 |---|---|---|
 | `bin.qpck` → `.pres` → BLZ4 → `.tr2` | diálogos, menus, legendas, tutoriais | aba **bin.qpck**; `pres-*` |
+| `bin.qpck` → `.pres` → BLZ4 → `.kst` | missões (nome/descrição), habilidades e efeitos, descrição de itens | aba **bin.qpck**; `kst-*` |
 | `data.qpck` (`.tr2` direto) | itens/armas (showpiece), enciclopédia NORN | aba **data.qpck**; `data-*` |
 | `GER.exe` | menus do PC, opções, ajudas de rodapé, falas curtas de combate | aba **GER.exe**; `exe-*` |
 | texturas do `bin.qpck` | menu inicial e menu de opções (texto desenhado) | `textures_ptbr/`; `tex-*` |
@@ -32,6 +33,8 @@ python main.py pres-extract "C:\...\bin.qpck" "C:\...\Arquivos Extraidos"
 python main.py pres-import "C:\...\Arquivos Extraidos"
 python main.py data-extract "C:\...\data.qpck" data_en
 python main.py data-import data_en
+python main.py kst-extract "C:\...in.qpck" kst_en
+python main.py kst-import kst_en
 python main.py exe-import "C:\...\GER.exe"
 
 # 2. Traduzir e marcar como revisado na interface web
@@ -39,6 +42,7 @@ python main.py exe-import "C:\...\GER.exe"
 
 # 3. Gravar no jogo (jogo FECHADO). Na interface: "🚀 Aplicar no jogo" (bin/data).
 python main.py pres-apply "C:\...\bin.qpck" "C:\...\Arquivos Extraidos"
+python main.py kst-apply "C:\...in.qpck" kst_en
 python main.py data-apply "C:\...\data.qpck" data_en
 python main.py exe-apply "C:\...\GER.exe"
 ```
@@ -49,6 +53,7 @@ guarda um arquivo de undo:
 
 ```bash
 python main.py pres-revert "C:\...\bin.qpck" "C:\...\Arquivos Extraidos\undo_bin.json"
+python main.py kst-revert "C:\...in.qpck" kst_en/undo_kst.json
 python main.py data-revert "C:\...\data.qpck" data_en/undo_data.json
 python main.py exe-revert "C:\...\GER.exe"
 python main.py qpck-compact "C:\...\bin.qpck"   # remove o espaço morto dos patches

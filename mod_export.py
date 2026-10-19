@@ -9,6 +9,8 @@ the game.
       bin/                translated .tr2 + manifest.json (pres_archive format,
                           every occurrence carries the bin.qpck index hash)
                           + durations.json (caption timing overrides)
+      kst/                translated .kst + manifest.json (kst_archive format:
+                          missions, skills, item descriptions)
       data/               translated .tr2 + manifest.json (data_archive format)
       texturas/           ready BLZ4 payloads of the menu textures + manifest
 
@@ -124,6 +126,26 @@ def _export_bin(out_dir, bin_index, progress_cb=None):
             'duracoes': len(durations)}, problems
 
 
+def _export_kst(out_dir, bin_index):
+    """bin.qpck .kst tables (missions, skills, item descriptions). Same
+    review gate as the .tr2 tables."""
+    import kst_archive
+    files = _files_by_name('kst')
+    if not files:
+        return {'tabelas': 0}, []
+    src_dir = os.path.dirname(next(iter(files.values()))['filepath'])
+    r = kst_archive.translated_files(src_dir, out_dir, require_review=True)
+    problems = [f"kst/{n}: pendente de revisão" for n in r['pending']]
+    problems += [f"kst/{p}" for p in r['problems']]
+    out_manifest = {}
+    for key, info in r['manifest'].items():
+        occurrences = [{**occ, 'hash': bin_index[occ['qpck_index']].hash}
+                       for occ in info['occurrences']]
+        out_manifest[key] = {**info, 'occurrences': occurrences}
+    _write_json(os.path.join(out_dir, 'manifest.json'), {'files': out_manifest})
+    return {'tabelas': len(out_manifest)}, problems
+
+
 def _export_data(out_dir, data_index):
     import data_archive
     files = _files_by_name('data_tr2')
@@ -230,6 +252,7 @@ def export_mod(game_dir, out_dir, version, progress_cb=None):
     for part, (fn, args) in {
         'exe': (_export_exe, (os.path.join(dados, 'exe.json'), exe_original)),
         'bin': (_export_bin, (os.path.join(dados, 'bin'), bin_index, progress_cb)),
+        'kst': (_export_kst, (os.path.join(dados, 'kst'), bin_index)),
         'data': (_export_data, (os.path.join(dados, 'data'), data_index)),
         'texturas': (_export_textures, (os.path.join(dados, 'texturas'), bin_qpck, bin_index)),
     }.items():

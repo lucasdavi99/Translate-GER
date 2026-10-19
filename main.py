@@ -10,6 +10,8 @@ from validators import validate_tr2
 from qpck_archive import restore_entries as qpck_restore_entries
 import pres_archive
 import data_archive
+import kst_archive
+from kst_parser import parse_kst
 import exe_text
 import texture_tool
 import db
@@ -170,6 +172,65 @@ def cmd_pres_revert(args):
     import json as _json
     with open(args.undo, encoding='utf-8') as f:
         undo = _json.load(f)
+    n = qpck_restore_entries(args.qpck, undo)
+    print(f"Revertidas {n} entrada(s) em {args.qpck}")
+
+
+def cmd_kst_extract(args):
+    try:
+        r = kst_archive.extract(args.qpck, args.output_dir, country=args.country,
+                                progress_cb=_progress('varrendo'))
+    except Exception as e:
+        print(f"ERRO na extração dos .kst: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"Extraído → {args.output_dir}")
+    print(f"  tabelas: {r['tables']}  |  ocorrências: {r['occurrences']}")
+    if r['skipped']:
+        print(f"  sem texto legível (ignoradas): {', '.join(r['skipped'])}")
+
+
+def cmd_kst_import(args):
+    manifest = kst_archive.load_manifest(args.folder)
+    with db.get_conn() as conn:
+        for key, info in manifest.items():
+            path = os.path.join(args.folder, info['file'])
+            with open(path, 'rb') as f:
+                parsed = parse_kst(f.read())
+            strings = [{'id': i, 'original': s['text']} for i, s in enumerate(parsed['strings'])]
+            db.upsert_file(
+                filename=info['file'], filepath=path, name_field=key, encoding='UTF-8',
+                string_count=len(strings), strings_data=strings, is_translatable=True,
+                file_kind='kst', conn=conn,
+            )
+            conn.execute("UPDATE files SET inner_path=?, source_ref=? WHERE filename=?",
+                         (info['locale_path'], json.dumps(info['occurrences']), info['file']))
+            print(f"  {info['file']}: {len(strings)} strings")
+    print(f"  {db.get_stats()}")
+
+
+def cmd_kst_apply(args):
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        r = kst_archive.translated_files(args.folder, tmp, require_review=not args.sem_revisao)
+        for name in r['pending']:
+            print(f"  PENDENTE DE REVISÃO: {name}")
+        for p in r['problems']:
+            print(f"  REJEITADO: {p}")
+        if not r['manifest']:
+            print("Nenhuma tabela .kst traduzida e revisada — nada a aplicar.")
+            return
+        result = kst_archive.apply(args.qpck, tmp, progress_cb=_progress('aplicando'))
+    undo_path = args.undo or os.path.join(args.folder, 'undo_kst.json')
+    with open(undo_path, 'w', encoding='utf-8') as f:
+        json.dump(result['undo'], f)
+    print(f"Aplicado: {result['files']} tabela(s) em {result['containers']} container(es) | undo → {undo_path}")
+    for err in result['errors'][:10]:
+        print(f"  ERRO: {err}")
+
+
+def cmd_kst_revert(args):
+    with open(args.undo, encoding='utf-8') as f:
+        undo = json.load(f)
     n = qpck_restore_entries(args.qpck, undo)
     print(f"Revertidas {n} entrada(s) em {args.qpck}")
 
@@ -419,6 +480,30 @@ def build_parser():
     p_pr.add_argument('qpck', help='Caminho do bin.qpck')
     p_pr.add_argument('undo', help='Arquivo undo_bin.json')
     p_pr.set_defaults(func=cmd_pres_revert)
+
+    # ── .kst (bin.qpck): missões, habilidades e descrições de itens ──
+    p_kx = sub.add_parser('kst-extract', help='Extrair os .kst com texto de dentro do bin.qpck')
+    p_kx.add_argument('qpck', help='Caminho do bin.qpck')
+    p_kx.add_argument('output_dir', help='Pasta de saída (um .kst por tabela + manifest.json)')
+    p_kx.add_argument('--country', type=int, default=0, help='Bloco de idioma (0=en, padrão)')
+    p_kx.set_defaults(func=cmd_kst_extract)
+
+    p_ki = sub.add_parser('kst-import', help='Importar para o banco os .kst extraídos')
+    p_ki.add_argument('folder', help='Pasta gerada por kst-extract')
+    p_ki.set_defaults(func=cmd_kst_import)
+
+    p_ka = sub.add_parser('kst-apply', help='Gravar as traduções .kst do banco no bin.qpck')
+    p_ka.add_argument('qpck', help='Caminho do bin.qpck')
+    p_ka.add_argument('folder', help='Pasta gerada por kst-extract')
+    p_ka.add_argument('--undo', help='Onde salvar o manifesto de reversão')
+    p_ka.add_argument('--sem-revisao', action='store_true',
+                      help='Aplicar também tabelas traduzidas ainda não revisadas')
+    p_ka.set_defaults(func=cmd_kst_apply)
+
+    p_kr = sub.add_parser('kst-revert', help='Desfazer um kst-apply usando o manifesto de undo')
+    p_kr.add_argument('qpck', help='Caminho do bin.qpck')
+    p_kr.add_argument('undo', help='Arquivo undo_kst.json')
+    p_kr.set_defaults(func=cmd_kst_revert)
 
     # ── data.qpck: itens/armas (showpiece) e enciclopédia (norn_topic) ──
     p_dx = sub.add_parser('data-extract', help='Extrair as tabelas de item/enciclopédia lidas direto do data.qpck')

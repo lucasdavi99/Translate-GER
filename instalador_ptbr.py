@@ -10,6 +10,7 @@ Built into a single .exe with PyInstaller (see build_instalador.bat); the
 What it changes, and how it is undone:
   GER.exe     rebuilt from GER.exe.orig (created on first install)
   bin.qpck    translated containers appended, index repointed
+              (also the .kst tables: missions, skills, item descriptions)
   data.qpck   translated tables appended, index repointed
   ptbr_desinstalar.json in the game folder keeps the original index entries
   (oldest wins across installs), so "Desinstalar" restores the exact original
@@ -28,6 +29,7 @@ import sys
 import blz4
 import data_archive
 import exe_text
+import kst_archive
 import pres_archive
 import qpck_archive
 import texture_tool
@@ -79,6 +81,11 @@ class Mod:
     def json(self, *p):
         with open(self.path(*p), encoding='utf-8') as f:
             return json.load(f)
+
+    def has(self, part):
+        """True when the mod carries that part (older mods have no kst/)."""
+        manifest = self.path(part, 'manifest.json')
+        return os.path.exists(manifest) and bool(self.json(part, 'manifest.json')['files'])
 
 
 class Game:
@@ -156,6 +163,9 @@ def check(game, mod):
     bad = 0
     for info in mod.json('bin', 'manifest.json')['files'].values():
         bad += sum(bin_index[o['qpck_index']].hash != o['hash'] for o in info['occurrences'])
+    if mod.has('kst'):
+        for info in mod.json('kst', 'manifest.json')['files'].values():
+            bad += sum(bin_index[o['qpck_index']].hash != o['hash'] for o in info['occurrences'])
     for info in mod.json('data', 'manifest.json')['files'].values():
         bad += data_index[info['qpck_index']].hash != info['hash']
     for idx, info in mod.json('texturas', 'manifest.json').items():
@@ -178,7 +188,7 @@ def install(game, mod):
 
     undo = game.load_undo()
 
-    print('[1/4] GER.exe (menus, opções, dicas)...')
+    print('[1/5] GER.exe (menus, opções, dicas)...')
     exe_text.ensure_backup(game.exe)
     translations = mod.json('exe.json')['translations']
     with open(orig, 'rb') as f:
@@ -188,7 +198,7 @@ def install(game, mod):
     exe_text.write_exe(game.exe, patched)
     print(f'      {n} linhas')
 
-    print('[2/4] bin.qpck (diálogos, menus, legendas) - pode levar alguns minutos...')
+    print('[2/5] bin.qpck (diálogos, menus, legendas) - pode levar alguns minutos...')
     durations = mod.json('bin', 'durations.json')   # {key: {"row": ms}}, como na interface
     r = pres_archive.apply_locale_tr2(game.bin, mod.path('bin'), durations=durations,
                                       progress_cb=_progress)
@@ -198,13 +208,24 @@ def install(game, mod):
     for e in r['errors'][:10]:
         print(f'      aviso: {e}')
 
-    print('[3/4] data.qpck (itens, enciclopédia)...')
+    if mod.has('kst'):
+        print('[3/5] bin.qpck (missões, habilidades, descrições de itens)...')
+        r = kst_archive.apply(game.bin, mod.path('kst'))
+        _merge(undo['bin'], r['undo'])
+        game.save_undo(undo)
+        print(f"      {r['files']} tabelas em {r['containers']} containers")
+        for e in r['errors'][:10]:
+            print(f'      aviso: {e}')
+    else:
+        print('[3/5] (este mod não traz missões/habilidades)')
+
+    print('[4/5] data.qpck (itens, enciclopédia)...')
     r = data_archive.apply(game.data, mod.path('data'))
     _merge(undo['data'], r['undo'])
     game.save_undo(undo)
     print(f"      {r['files']} tabelas")
 
-    print('[4/4] Texturas (menu principal, menu de opções)...')
+    print('[5/5] Texturas (menu principal, menu de opções)...')
     patches = {}
     for idx, info in mod.json('texturas', 'manifest.json').items():
         current = texture_tool.read_entry(game.bin, int(idx))
