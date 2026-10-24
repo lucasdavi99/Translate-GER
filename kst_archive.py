@@ -75,8 +75,10 @@ def extract(qpck_path: str, out_dir: str, country: int = 0, progress_cb=None) ->
 
 
 # Tables that exist only as stand-alone bin.qpck entries (no .pres twin to match by
-# content). English entry located by its text ("Devil's Tail", mission names...).
-EXTRA_STANDALONE = {'mission': 28389}
+# content). English entry located by its text: mission = "Devil's Tail", mission
+# names...; names = the global name table ("Tiger Sword: Queen", "Sakuya"...);
+# article = item/equipment names, one row per article, name in column 10 ("Restore Pill").
+EXTRA_STANDALONE = {'mission': 28389, 'names': 36916, 'article': 89955}
 
 
 def add_standalone(qpck_path: str, en_dir: str, extras=None) -> dict:
@@ -112,8 +114,10 @@ def add_standalone(qpck_path: str, en_dir: str, extras=None) -> dict:
             else:
                 for name, idx in extras.items():
                     if e.index == idx:
-                        with open(os.path.join(en_dir, name + '.kst'), 'wb') as out:
-                            out.write(raw)
+                        path = os.path.join(en_dir, name + '.kst')
+                        if not os.path.exists(path):   # never overwrite the saved English
+                            with open(path, 'wb') as out:
+                                out.write(raw)
                         manifest[name] = {'file': name + '.kst', 'locale_path': f'stand-alone entry {idx}',
                                           'size': len(raw), 'occurrences': []}
                         found.setdefault(name, []).append(e.index)

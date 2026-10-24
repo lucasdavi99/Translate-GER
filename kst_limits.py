@@ -24,6 +24,7 @@ LANGUAGES = range(6)  # bin.qpck language blocks; 0 = English
 STRIDE = {
     'skill.kst': 10,
     'skill_effect.kst': 7,
+    'article.kst': 19,       # one row per article, 19 pointer slots; name in column 10
 }
 # Mission tables: rows are 74/75 slots apart (no fixed stride), but each row's
 # strings are one run of consecutive non-empty slots -- the column is the
@@ -35,6 +36,8 @@ RUNS = {'mission.kst', 'mission_trial.kst'}
 # bin.qpck entries, found by content (FR, ES, IT, RU, DE mission tables).
 EXTRA_TWINS = {
     'mission.kst': [56518, 61767, 88517, 24789, 41449],
+    'names.kst': [9160, 15464, 56793, 42611, 53037],   # ES, IT, FR, DE, RU name tables
+    'article.kst': [11123, 24043, 17240, 71448, 86640],  # ES, IT, FR, DE, RU item tables
 }
 
 

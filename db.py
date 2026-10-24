@@ -9,7 +9,7 @@ DB_PATH = os.path.join(os.path.dirname(__file__), 'translations.db')
 # within the same group — the same English line can need different wording
 # (or different line breaks) in the NORN encyclopedia than in a bin.qpck menu.
 SOURCES = {
-    'bin': ('pres_tr2', 'kst'),            # bin.qpck → .pres → BLZ4 → .tr2 / .kst (missões, habilidades)
+    'bin': ('pres_tr2', 'kst', 'pstr'),            # bin.qpck → .pres → BLZ4 → .tr2 / .kst (missões, habilidades)
     'data': ('data_tr2',),                 # data.qpck (norn_topic, showpiece)
     'exe': ('exe_str',),                   # GER.exe (patch direto, sem o mod chinês)
 }

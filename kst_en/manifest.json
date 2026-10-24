@@ -107,10 +107,32 @@
   "mission": {
    "file": "mission.kst",
    "locale_path": "stand-alone entry 28389",
-   "size": 263978,
+   "size": 267502,
    "occurrences": [
     {
      "qpck_index": 28389,
+     "standalone": true
+    }
+   ]
+  },
+  "names": {
+   "file": "names.kst",
+   "locale_path": "stand-alone entry 36916",
+   "size": 424802,
+   "occurrences": [
+    {
+     "qpck_index": 36916,
+     "standalone": true
+    }
+   ]
+  },
+  "article": {
+   "file": "article.kst",
+   "locale_path": "stand-alone entry 89955",
+   "size": 1244471,
+   "occurrences": [
+    {
+     "qpck_index": 89955,
      "standalone": true
     }
    ]

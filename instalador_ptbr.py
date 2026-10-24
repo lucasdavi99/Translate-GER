@@ -10,7 +10,8 @@ Built into a single .exe with PyInstaller (see build_instalador.bat); the
 What it changes, and how it is undone:
   GER.exe     rebuilt from GER.exe.orig (created on first install)
   bin.qpck    translated containers appended, index repointed
-              (also the .kst tables: missions, skills, item descriptions)
+              (also the .kst tables: missions, skills, item descriptions, and
+              the in-mission voice subtitles)
   data.qpck   translated tables appended, index repointed
   ptbr_desinstalar.json in the game folder keeps the original index entries
   (oldest wins across installs), so "Desinstalar" restores the exact original
@@ -31,6 +32,7 @@ import blz4
 import data_archive
 import exe_text
 import kst_archive
+import pstr_archive
 import pres_archive
 import qpck_archive
 import texture_tool
@@ -83,10 +85,10 @@ class Mod:
         with open(self.path(*p), encoding='utf-8') as f:
             return json.load(f)
 
-    def has(self, part):
-        """True when the mod carries that part (older mods have no kst/)."""
-        manifest = self.path(part, 'manifest.json')
-        return os.path.exists(manifest) and bool(self.json(part, 'manifest.json')['files'])
+    def has(self, part, name='manifest.json', key='files'):
+        """True when the mod carries that part (older mods lack kst/ and pstr/)."""
+        manifest = self.path(part, name)
+        return os.path.exists(manifest) and bool(self.json(part, name)[key])
 
 
 class Game:
@@ -95,6 +97,7 @@ class Game:
         self.exe = os.path.join(folder, 'GER.exe')
         self.bin = os.path.join(folder, 'bin.qpck')
         self.data = os.path.join(folder, 'data.qpck')
+        self.patch = os.path.join(folder, 'bin_patch.qpck')
         self.undo_path = os.path.join(folder, UNDO_NAME)
 
     def load_undo(self):
@@ -176,6 +179,9 @@ def check(game, mod):
     if mod.has('kst'):
         for info in mod.json('kst', 'manifest.json')['files'].values():
             bad += sum(bin_index[o['qpck_index']].hash != o['hash'] for o in info['occurrences'])
+    if mod.has('pstr', pstr_archive.MANIFEST_NAME, key='strings'):
+        for it in mod.json('pstr', pstr_archive.MANIFEST_NAME)['strings']:
+            bad += sum(bin_index[o[0]].hash != o[3] for o in it['occ'])
     for info in mod.json('data', 'manifest.json')['files'].values():
         bad += data_index[info['qpck_index']].hash != info['hash']
     for idx, info in mod.json('texturas', 'manifest.json').items():
@@ -183,6 +189,30 @@ def check(game, mod):
     if bad:
         problems.append(f'{bad} arquivo(s) interno(s) do jogo não conferem com a versão esperada.')
     return orig, problems
+
+
+def _apply_over_patch(game, mod):
+    """bin_patch.qpck holds newer copies of a few bin.qpck containers (same
+    hash) and the game reads those instead — so the tables living in them must
+    be patched there too, or they stay in English. The mod's bin manifest
+    refers to bin.qpck indexes; keep the occurrences whose container exists in
+    bin_patch.qpck and repoint them by hash."""
+    import tempfile
+    patch_index = {e.hash: e.index for e in qpck_archive.read_index(game.patch)}
+    manifest = mod.json('bin', 'manifest.json')['files']
+    with tempfile.TemporaryDirectory() as tmp:
+        keep = {}
+        for key, info in manifest.items():
+            occ = [{**o, 'qpck_index': patch_index[o['hash']]} for o in info['occurrences']
+                   if o['hash'] in patch_index]
+            if occ:
+                shutil.copyfile(mod.path('bin', info['file']), os.path.join(tmp, info['file']))
+                keep[key] = {**info, 'occurrences': occ}
+        with open(os.path.join(tmp, 'manifest.json'), 'w', encoding='utf-8') as f:
+            json.dump({'files': keep}, f)
+        if not keep:
+            return {'files': 0, 'containers': 0, 'errors': [], 'undo': {}}
+        return pres_archive.apply_locale_tr2(game.patch, tmp, progress_cb=_progress)
 
 
 def install(game, mod):
@@ -200,7 +230,7 @@ def install(game, mod):
     undo['incompleta'] = True       # removed only when every step has finished
     game.save_undo(undo)
 
-    print('[1/5] GER.exe (menus, opções, dicas)...')
+    print('[1/6] GER.exe (menus, opções, dicas)...')
     exe_text.ensure_backup(game.exe)
     translations = mod.json('exe.json')['translations']
     with open(orig, 'rb') as f:
@@ -210,7 +240,7 @@ def install(game, mod):
     exe_text.write_exe(game.exe, patched)
     print(f'      {n} linhas')
 
-    print('[2/5] bin.qpck (diálogos, menus, legendas) - pode levar alguns minutos...')
+    print('[2/6] bin.qpck (diálogos, menus, legendas) - pode levar alguns minutos...')
     durations = mod.json('bin', 'durations.json')   # {key: {"row": ms}}, como na interface
     r = pres_archive.apply_locale_tr2(game.bin, mod.path('bin'), durations=durations,
                                       progress_cb=_progress)
@@ -220,8 +250,18 @@ def install(game, mod):
     for e in r['errors'][:10]:
         print(f'      aviso: {e}')
 
+    if os.path.exists(game.patch):
+        print('      bin_patch.qpck (cópias atualizadas que o jogo lê no lugar das do bin.qpck)...')
+        r = _apply_over_patch(game, mod)
+        undo.setdefault('patch', {})
+        _merge(undo['patch'], r['undo'])
+        game.save_undo(undo)
+        print(f"\n      {r['files']} tabelas em {r['containers']} containers")
+        for e in r['errors'][:10]:
+            print(f'      aviso: {e}')
+
     if mod.has('kst'):
-        print('[3/5] bin.qpck (missões, habilidades, descrições de itens)...')
+        print('[3/6] bin.qpck (missões, habilidades, descrições de itens)...')
         r = kst_archive.apply(game.bin, mod.path('kst'))
         _merge(undo['bin'], r['undo'])
         game.save_undo(undo)
@@ -229,15 +269,27 @@ def install(game, mod):
         for e in r['errors'][:10]:
             print(f'      aviso: {e}')
     else:
-        print('[3/5] (este mod não traz missões/habilidades)')
+        print('[3/6] (este mod não traz missões/habilidades)')
 
-    print('[4/5] data.qpck (itens, enciclopédia)...')
+    if mod.has('pstr', pstr_archive.MANIFEST_NAME, key='strings'):
+        print('[4/6] bin.qpck (falas de missão e combate)...')
+        data = mod.json('pstr', pstr_archive.MANIFEST_NAME)['strings']
+        r = pstr_archive.apply(game.bin, data, {x['id']: x['translated'] for x in data}, progress_cb=_progress)
+        _merge(undo['bin'], r['undo'])
+        game.save_undo(undo)
+        print(f"\n      {r['lines']} falas em {r['containers']} containers")
+        for e in r['errors'][:10]:
+            print(f'      aviso: {e}')
+    else:
+        print('[4/6] (este mod não traz as falas de missão)')
+
+    print('[5/6] data.qpck (itens, enciclopédia)...')
     r = data_archive.apply(game.data, mod.path('data'))
     _merge(undo['data'], r['undo'])
     game.save_undo(undo)
     print(f"      {r['files']} tabelas")
 
-    print('[5/5] Texturas (menu principal, menu de opções)...')
+    print('[6/6] Texturas (menu principal, menu de opções)...')
     patches = {}
     for idx, info in mod.json('texturas', 'manifest.json').items():
         current = texture_tool.read_entry(game.bin, int(idx))
@@ -321,6 +373,8 @@ def uninstall(game):
         print(f"bin.qpck: {qpck_archive.restore_entries(game.bin, undo['bin'])} entradas restauradas")
     if undo['data']:
         print(f"data.qpck: {qpck_archive.restore_entries(game.data, undo['data'])} entradas restauradas")
+    if undo.get('patch'):
+        print(f"bin_patch.qpck: {qpck_archive.restore_entries(game.patch, undo['patch'])} entradas restauradas")
     if os.path.exists(orig):
         with open(orig, 'rb') as f:
             exe_text.write_exe(game.exe, f.read())
@@ -338,7 +392,7 @@ def compact(game):
         print('Desinstale a tradução antes de compactar (a compactação invalida a desinstalação).')
         return False
     check_game_closed(game)
-    for path in (game.bin, game.data):
+    for path in [p for p in (game.bin, game.data, game.patch) if os.path.exists(p)]:
         free = shutil.disk_usage(game.dir).free
         if free < os.path.getsize(path) * 1.05:
             print(f'Espaço em disco insuficiente para compactar {os.path.basename(path)}.')

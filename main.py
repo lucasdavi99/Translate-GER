@@ -11,6 +11,7 @@ from qpck_archive import restore_entries as qpck_restore_entries
 import pres_archive
 import data_archive
 import kst_archive
+import pstr_archive
 from kst_parser import parse_kst
 import exe_text
 import texture_tool
@@ -233,6 +234,59 @@ def cmd_kst_revert(args):
         undo = json.load(f)
     n = qpck_restore_entries(args.qpck, undo)
     print(f"Revertidas {n} entrada(s) em {args.qpck}")
+
+
+def cmd_pstr_extract(args):
+    r = pstr_archive.extract(args.qpck, args.output_dir, progress_cb=_progress('varrendo'))
+    print(f"Falas distintas: {r['strings']}  |  ocorrências (containers): {r['occurrences']}")
+
+
+def cmd_pstr_import(args):
+    import re
+    items = pstr_archive.load_manifest(args.folder)
+    groups = {}
+    for it in items:
+        owner = re.sub(r'[^A-Za-z0-9_]+', '_', it['owner'] or 'sem_dono')
+        groups.setdefault(owner, []).append(it)
+    with db.get_conn() as conn:
+        for owner, lst in groups.items():
+            fname = f'pstr-{owner}.pstr'
+            strings = [{'id': n, 'original': it['text']} for n, it in enumerate(lst)]
+            for n, it in enumerate(lst):
+                it['file'], it['index'] = fname, n
+            db.upsert_file(filename=fname, filepath=os.path.join(args.folder, pstr_archive.MANIFEST_NAME),
+                           name_field='String_str', encoding='UTF-8', string_count=len(strings),
+                           strings_data=strings, is_translatable=True, file_kind='pstr', conn=conn)
+    with open(os.path.join(args.folder, pstr_archive.MANIFEST_NAME), 'w', encoding='utf-8') as f:
+        json.dump({'strings': items}, f, ensure_ascii=False)
+    print(f"{len(items)} falas importadas em {len(groups)} arquivos (um por personagem)")
+    print(f"  {db.get_stats()}")
+
+
+def cmd_pstr_load(args):
+    """Grava no banco as traduções de um JSON {id: texto} (ids de pstr.json)."""
+    items = {it['id']: it for it in pstr_archive.load_manifest(args.folder)}
+    with open(args.json, encoding='utf-8') as f:
+        translations = {int(k): v for k, v in json.load(f).items()}
+    n = bad = 0
+    files = set()
+    with db.get_conn() as conn:
+        for i, text in translations.items():
+            it = items.get(i)
+            if not it or pstr_archive.problems(text):
+                bad += 1
+                continue
+            conn.execute("""UPDATE strings SET translated=?, updated_at=datetime('now')
+                            WHERE string_index=? AND file_id=(SELECT id FROM files WHERE filename=?)""",
+                         (text, it['index'], it['file']))
+            files.add(it['file'])
+            n += 1
+        for fn in files:
+            fid = conn.execute("SELECT id FROM files WHERE filename=?", (fn,)).fetchone()['id']
+            db._update_translated_count(conn, fid)
+            if args.revisado:
+                conn.execute("UPDATE files SET reviewed=1 WHERE id=?", (fid,))
+    print(f"{n} fala(s) gravadas em {len(files)} arquivo(s); {bad} ignorada(s) (limite/ID)")
 
 
 def cmd_data_extract(args):
@@ -504,6 +558,22 @@ def build_parser():
     p_kr.add_argument('qpck', help='Caminho do bin.qpck')
     p_kr.add_argument('undo', help='Arquivo undo_kst.json')
     p_kr.set_defaults(func=cmd_kst_revert)
+
+    # ── falas de missão (legendas de voz): String_str dentro dos .pres ──
+    p_sx = sub.add_parser('pstr-extract', help='Extrair as falas de missão (String_str) do bin.qpck')
+    p_sx.add_argument('qpck', help='Caminho do bin.qpck')
+    p_sx.add_argument('output_dir', help='Pasta de saída (pstr.json)')
+    p_sx.set_defaults(func=cmd_pstr_extract)
+
+    p_si = sub.add_parser('pstr-import', help='Importar as falas no banco (um arquivo por personagem)')
+    p_si.add_argument('folder', help='Pasta gerada por pstr-extract')
+    p_si.set_defaults(func=cmd_pstr_import)
+
+    p_sl = sub.add_parser('pstr-load', help='Gravar no banco as traduções das falas (JSON {id: texto})')
+    p_sl.add_argument('folder', help='Pasta gerada por pstr-extract')
+    p_sl.add_argument('json', help='Arquivo JSON com as traduções')
+    p_sl.add_argument('--revisado', action='store_true', help='Marcar os arquivos como revisados')
+    p_sl.set_defaults(func=cmd_pstr_load)
 
     # ── data.qpck: itens/armas (showpiece) e enciclopédia (norn_topic) ──
     p_dx = sub.add_parser('data-extract', help='Extrair as tabelas de item/enciclopédia lidas direto do data.qpck')

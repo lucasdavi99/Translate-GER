@@ -88,26 +88,36 @@ def replace_payload(data: bytes, entry: dict, new_payload: bytes, new_usize: int
 
     fields = _collect_offset_fields(data, parsed)
 
+    # Everything stored after the replaced payload moved by `delta`. The fields
+    # that hold offsets move with it, so they must be written at their NEW
+    # position (a country block that follows the splice carries its own entry
+    # tables). Containers whose tables all precede the payload (the .tr2 ones)
+    # never exercised this; the voice-subtitle containers do.
+    end = start + old_size
+
+    def moved(pos):
+        return pos + delta if pos >= end else pos
+
     for pos, value, kind in fields:
         if kind == 'entry_data_offset':
             raw = struct.unpack_from('<I', data, pos)[0]
             off = raw & OFFSET_MASK
             if off > start:
-                struct.pack_into('<I', out, pos, (raw & TYPE_MASK) | (off + delta))
+                struct.pack_into('<I', out, moved(pos), (raw & TYPE_MASK) | (off + delta))
             continue
         if value is not None and value > start:
-            struct.pack_into('<I', out, pos, value + delta)
+            struct.pack_into('<I', out, moved(pos), value + delta)
 
     # csize (compressed) and usize (decompressed) of the entry we replaced
-    struct.pack_into('<I', out, entry['entry_offset'] + 4, len(new_payload))
+    struct.pack_into('<I', out, moved(entry['entry_offset'] + 4), len(new_payload))
     if new_usize is not None:
-        struct.pack_into('<I', out, entry['entry_offset'] + 0x1C, new_usize)
+        struct.pack_into('<I', out, moved(entry['entry_offset'] + 0x1C), new_usize)
 
     # length of the country block that contains the splice
     if parsed['header']['country_count'] > 1:
         for c in parsed['countries']:
             if c['offset'] <= start < c['offset'] + c['length']:
-                struct.pack_into('<I', out, 0x20 + c['index'] * 8 + 4, c['length'] + delta)
+                struct.pack_into('<I', out, moved(0x20 + c['index'] * 8 + 4), c['length'] + delta)
                 break
 
     return bytes(out)

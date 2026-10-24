@@ -11,6 +11,7 @@ the game.
                           + durations.json (caption timing overrides)
       kst/                translated .kst + manifest.json (kst_archive format:
                           missions, skills, item descriptions)
+      pstr/               pstr.json: reviewed voice-subtitle lines (pstr_archive)
       data/               translated .tr2 + manifest.json (data_archive format)
       texturas/           ready BLZ4 payloads of the menu textures + manifest
 
@@ -146,6 +147,37 @@ def _export_kst(out_dir, bin_index):
     return {'tabelas': len(out_manifest)}, problems
 
 
+def _export_pstr(out_dir, bin_index):
+    """In-mission voice subtitles: every line of a reviewed pstr file that has a
+    translation inside the size limits."""
+    import pstr_archive
+    files = _files_by_name('pstr')
+    if not files:
+        return {'falas': 0}, []
+    src_dir = os.path.dirname(next(iter(files.values()))['filepath'])
+    items = pstr_archive.load_manifest(src_dir)
+    problems, out = [], []
+    cache = {}
+    for it in items:
+        finfo = files.get(it['file'])
+        if not finfo or not finfo['reviewed']:
+            continue
+        if it['file'] not in cache:
+            cache[it['file']] = {r['string_index']: r['translated'] for r in db.get_file_strings(finfo['id'])}
+        text = cache[it['file']].get(it['index'], '')
+        if not text:
+            continue
+        bad = pstr_archive.problems(text)
+        if bad:
+            problems.append(f"pstr #{it['id']}: {'; '.join(bad)}")
+            continue
+        out.append({'id': it['id'], 'text': it['text'], 'translated': text,
+                    'occ': [[q, st, i, bin_index[q].hash] for q, st, i in it['occ']]})
+    os.makedirs(out_dir, exist_ok=True)
+    _write_json(os.path.join(out_dir, pstr_archive.MANIFEST_NAME), {'strings': out})
+    return {'falas': len(out), 'containers': len({o[0] for x in out for o in x['occ']})}, problems
+
+
 def _export_data(out_dir, data_index):
     import data_archive
     files = _files_by_name('data_tr2')
@@ -253,6 +285,7 @@ def export_mod(game_dir, out_dir, version, progress_cb=None):
         'exe': (_export_exe, (os.path.join(dados, 'exe.json'), exe_original)),
         'bin': (_export_bin, (os.path.join(dados, 'bin'), bin_index, progress_cb)),
         'kst': (_export_kst, (os.path.join(dados, 'kst'), bin_index)),
+        'pstr': (_export_pstr, (os.path.join(dados, 'pstr'), bin_index)),
         'data': (_export_data, (os.path.join(dados, 'data'), data_index)),
         'texturas': (_export_textures, (os.path.join(dados, 'texturas'), bin_qpck, bin_index)),
     }.items():
