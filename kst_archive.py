@@ -162,6 +162,9 @@ def _over_limit(src_dir: str, filename: str, strings) -> list:
     on opening a save when one does not fit. No limits file -> no check."""
     path = os.path.join(src_dir, LIMITS_NAME)
     if not os.path.exists(path):
+        import game_profile
+        if game_profile.get().get('kst_strict'):      # jogo sem limites conhecidos: não arriscar o crash
+            raise ValueError(f'{LIMITS_NAME} ausente em {src_dir} (rode kst-limits)')
         return []
     with open(path, encoding='utf-8') as f:
         limits = json.load(f).get(filename, [])

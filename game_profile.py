@@ -42,6 +42,11 @@ PROFILES = {
         # skill/skill_effect/mission_tgs/article_ex casam por conteúdo com os .pres;
         # 'article' do GE2RB não tem texto legível (itens ficam em article_ex).
         'kst_standalone': {'mission': 44174, 'names': 140882},
+        # Os mesmos .kst nos outros idiomas (entradas avulsas), para os limites de tamanho
+        'kst_twins': {'mission.kst': [38573, 64554, 88049, 96238, 138703],
+                      'names.kst': [17311, 26809, 37415, 111599, 135725]},
+        # Sem layout de colunas conhecido: limite só por string (mais conservador)
+        'kst_strict': True,
     },
 }
 

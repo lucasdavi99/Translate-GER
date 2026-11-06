@@ -41,6 +41,16 @@ EXTRA_TWINS = {
 }
 
 
+def _twins() -> dict:
+    import game_profile
+    return game_profile.get().get('kst_twins') or EXTRA_TWINS
+
+
+def _strict() -> bool:
+    import game_profile
+    return bool(game_profile.get().get('kst_strict'))
+
+
 def _read_standalone(bin_qpck: str, index: int) -> bytes:
     import blz4
     e = kst_archive.qpck_archive.read_index(bin_qpck)[index]
@@ -80,9 +90,9 @@ def compute_limits(bin_qpck: str, en_dir: str, other_dirs=None) -> dict:
             path = os.path.join(d, info['file'])
             if os.path.exists(path):
                 others.append(open(path, 'rb').read())
-        for idx in EXTRA_TWINS.get(info['file'], []):
+        for idx in _twins().get(info['file'], []):
             others.append(_read_standalone(bin_qpck, idx))
-        stride = STRIDE.get(info['file'])
+        stride = None if _strict() else STRIDE.get(info['file'])
         first = min(r for s in parsed['strings'] for r in s['refs'])
 
         def slot_lens(ref):
@@ -98,7 +108,7 @@ def compute_limits(bin_qpck: str, en_dir: str, other_dirs=None) -> dict:
             return lens
 
         run_col = {}
-        if info['file'] in RUNS:
+        if info['file'] in RUNS and not _strict():
             empty = {x['offset'] for x in parsed['strings'] if x['text'] == ''}
             slots = sorted(r for x in parsed['strings'] if x['offset'] not in empty for r in x['refs'])
             k = 0

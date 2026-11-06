@@ -187,6 +187,32 @@ def cmd_pres_tex_export(args):
     print(f"{args.nome} → {args.png}  ({info['width']}x{info['height']})")
 
 
+def cmd_reuse(args):
+    import reuse
+    kinds = [k.strip() for k in args.tipos.split(',') if k.strip()]
+    bad = [k for k in kinds if k not in reuse.GROUP]
+    if bad:
+        print(f"Tipo(s) desconhecido(s): {', '.join(bad)} (opções: {', '.join(reuse.GROUP)})", file=sys.stderr)
+        sys.exit(1)
+    try:
+        r = reuse.reuse(args.origem, kinds, extra_check=reuse.DEFAULT_CHECKS, kst_limits_file=args.limites)
+    except ValueError as e:
+        print(f"ERRO: {e}", file=sys.stderr)
+        sys.exit(1)
+    for k, v in r.items():
+        print(f"  {k}: {v['copied']} linha(s) copiadas em {v['files']} arquivo(s); {v['skipped']} recusada(s)")
+
+
+def cmd_kst_limits(args):
+    import json
+    import kst_limits
+    limits = kst_limits.compute_limits(args.qpck, args.folder)
+    out = os.path.join(args.folder, kst_archive.LIMITS_NAME)
+    with open(out, 'w', encoding='utf-8') as f:
+        json.dump(limits, f)
+    print(f"Limites gravados em {out}: {', '.join(f'{k} ({len(v)})' for k, v in limits.items())}")
+
+
 def cmd_kst_extract(args):
     try:
         r = kst_archive.extract(args.qpck, args.output_dir, country=args.country,
@@ -563,6 +589,11 @@ def build_parser():
                       help='Não procurar as entradas .kst avulsas do bin.qpck (mission, names...)')
     p_kx.set_defaults(func=cmd_kst_extract)
 
+    p_kl = sub.add_parser('kst-limits', help='Calcular os limites de tamanho dos .kst (compara com os outros idiomas) e gravar limites.json')
+    p_kl.add_argument('qpck', help='Caminho do bin.qpck')
+    p_kl.add_argument('folder', help='Pasta do kst-extract (inglês)')
+    p_kl.set_defaults(func=cmd_kst_limits)
+
     p_ki = sub.add_parser('kst-import', help='Importar para o banco os .kst extraídos')
     p_ki.add_argument('folder', help='Pasta gerada por kst-extract')
     p_ki.set_defaults(func=cmd_kst_import)
@@ -677,6 +708,13 @@ def build_parser():
     p_pt.add_argument('nome', help='Nome da textura (ex.: Title_Start, Options_Menu_Text)')
     p_pt.add_argument('png', help='PNG de saída')
     p_pt.set_defaults(func=cmd_pres_tex_export)
+
+    p_ru = sub.add_parser('reuse', help='Copiar traduções de outro banco (ex.: do GER) para linhas com o MESMO texto em inglês')
+    p_ru.add_argument('origem', help='Banco de origem (ex.: translations.db)')
+    p_ru.add_argument('--tipos', default='exe_str,pres_tr2,data_tr2',
+                      help='Tipos de arquivo, separados por vírgula (padrão: exe_str,pres_tr2,data_tr2; kst só com limites conhecidos)')
+    p_ru.add_argument('--limites', help='limites.json do kst-limits (obrigatório para o tipo kst)')
+    p_ru.set_defaults(func=cmd_reuse)
 
     p_pc = sub.add_parser('qpck-compact', help='Remover espaço morto deixado por patches sucessivos')
     p_pc.add_argument('qpck', help='Arquivo .qpck a compactar')
