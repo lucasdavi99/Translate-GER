@@ -29,6 +29,11 @@ Regras que mantêm as traduções consistentes entre lotes. Atualizar sempre que
 | Director / Captain / Doctor / Miss / Mr. | Diretor(a) / Capitão / Doutor(a) / Senhorita / Sr. |
 | Cadet Second Class | Cadete de Segunda Classe |
 | satellite base(s) | base(s)-satélite |
+| Den (cidade protegida) | Toca (como no GER: "Portão da Toca") |
+| Bias Factor / Bias Field | Fator Bias / Campo Bias |
+| Ghetto / Outer Ghetto | Gueto / Gueto Externo |
+| red rain / black plague | chuva vermelha / peste negra |
+| R&D | P&D |
 | Lv | Nv |
 
 ## Vozes (como cada um fala)
