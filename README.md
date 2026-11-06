@@ -25,6 +25,14 @@ texto em inglês.
 | `GER.exe` | menus do PC, opções, ajudas de rodapé, falas curtas de combate | aba **GER.exe**; `exe-*` |
 | texturas do `bin.qpck` | menu inicial e menu de opções (texto desenhado) | `textures_ptbr/`; `tex-*` |
 
+## Outros jogos (GE2 Rage Burst)
+
+Cada jogo tem seu perfil (`game_profile.py`) e seu próprio banco
+(`translations.db` para o GER, `translations_ge2rb.db` para o GE2RB). Escolha com
+`python main.py --jogo ge2rb <comando>` ou com a variável `TRANSLATE_GAME=ge2rb`
+(vale também para `python app.py`). Os comandos são os mesmos abaixo, trocando
+`GER.exe` por `GE2RB.exe` e usando pastas de trabalho separadas.
+
 ## Fluxo de trabalho
 
 ```bash

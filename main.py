@@ -186,6 +186,13 @@ def cmd_kst_extract(args):
         sys.exit(1)
     print(f"Extraído → {args.output_dir}")
     print(f"  tabelas: {r['tables']}  |  ocorrências: {r['occurrences']}")
+    if not args.sem_avulsas:
+        try:
+            found = kst_archive.add_standalone(args.qpck, args.output_dir)
+        except Exception as e:
+            print(f"ERRO ao localizar os .kst avulsos: {e}", file=sys.stderr)
+            sys.exit(1)
+        print(f"  entradas avulsas: {', '.join(f'{k}={v}' for k, v in sorted(found.items()))}")
     if r['skipped']:
         print(f"  sem texto legível (ignoradas): {', '.join(r['skipped'])}")
 
@@ -490,6 +497,8 @@ def build_parser():
         prog='main.py',
         description='Ferramenta de tradução de arquivos .tr2 – God Eater Resurrection',
     )
+    parser.add_argument('--jogo', choices=['ger', 'ge2rb'],
+                        help='Jogo em tradução (padrão: TRANSLATE_GAME ou ger); cada jogo usa seu próprio banco')
     sub = parser.add_subparsers(dest='command', required=True)
 
     # extract
@@ -540,6 +549,8 @@ def build_parser():
     p_kx.add_argument('qpck', help='Caminho do bin.qpck')
     p_kx.add_argument('output_dir', help='Pasta de saída (um .kst por tabela + manifest.json)')
     p_kx.add_argument('--country', type=int, default=0, help='Bloco de idioma (0=en, padrão)')
+    p_kx.add_argument('--sem-avulsas', action='store_true',
+                      help='Não procurar as entradas .kst avulsas do bin.qpck (mission, names...)')
     p_kx.set_defaults(func=cmd_kst_extract)
 
     p_ki = sub.add_parser('kst-import', help='Importar para o banco os .kst extraídos')
@@ -660,8 +671,12 @@ def build_parser():
 
 
 def main():
+    import game_profile
     parser = build_parser()
     args = parser.parse_args()
+    if args.jogo:
+        game_profile.set_game(args.jogo)
+    db.init_db()   # cria o banco do jogo na primeira vez (idempotente)
     args.func(args)
 
 

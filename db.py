@@ -2,7 +2,10 @@ import sqlite3
 import os
 from contextlib import contextmanager
 
-DB_PATH = os.path.join(os.path.dirname(__file__), 'translations.db')
+import game_profile
+
+# Um banco por jogo (ver game_profile.py); TRANSLATE_DB sobrescreve.
+DB_PATH = game_profile.db_path()
 
 # Which game container each file_kind is written back to. The UI groups the
 # file list by these, and a translation only propagates to identical originals

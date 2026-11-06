@@ -37,7 +37,14 @@ ENTRY_SIZE = 4 * len(LANGS)
 SECTION_NAME = b'.ptbr'
 BACKUP_SUFFIX = '.orig'
 FILE_KIND = 'exe_str'
-DB_FILENAME = 'GER.exe [texto do executável]'
+import game_profile
+
+
+def __getattr__(name):   # DB_FILENAME depende do jogo escolhido (game_profile), não do import
+    if name == 'DB_FILENAME':
+        return f'{game_profile.exe_name()} [texto do executável]'
+    raise AttributeError(name)
+
 
 # One entry known to sit inside the table, used to find it: the title menu's
 # "New Game" array starts with these two strings.
@@ -116,11 +123,14 @@ def find_table(pe: Pe):
         return None if pos < 0 else pe.off_to_va(pos + 1)
 
     va0, va1 = (str_va(s) for s in ANCHOR)
-    if va0 is None or va1 is None:
-        raise ValueError('Texto "New Game" não encontrado — este GER.exe é de outra versão?')
-    anchor = pe.data.find(struct.pack('<II', va0, va1))
+    anchor = -1
+    if va0 is not None and va1 is not None:
+        anchor = pe.data.find(struct.pack('<II', va0, va1))
+    if anchor < 0 and va0 is not None:
+        # GE2RB.exe: o menu inicial tem só o inglês, com os 6 ponteiros iguais.
+        anchor = pe.data.find(struct.pack('<6I', *([va0] * 6)))
     if anchor < 0:
-        raise ValueError('Tabela de textos não encontrada no GER.exe')
+        raise ValueError('Tabela de textos não encontrada — este executável é de outra versão?')
 
     def valid(off):
         if off < 0 or off + ENTRY_SIZE > len(pe.data):
@@ -282,7 +292,7 @@ def import_to_db(exe_path: str) -> int:
     import db
     src = backup_path(exe_path) if os.path.exists(backup_path(exe_path)) else exe_path
     entries = read_entries(src)
-    db.upsert_file(DB_FILENAME, exe_path, name_field='GER.exe', encoding='UTF-8',
+    db.upsert_file(__getattr__('DB_FILENAME'), exe_path, name_field=game_profile.exe_name(), encoding='UTF-8',
                    string_count=len(entries), strings_data=entries, is_translatable=True,
                    file_kind=FILE_KIND)
     return len(entries)

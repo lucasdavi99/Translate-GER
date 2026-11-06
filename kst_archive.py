@@ -78,7 +78,9 @@ def extract(qpck_path: str, out_dir: str, country: int = 0, progress_cb=None) ->
 # content). English entry located by its text: mission = "Devil's Tail", mission
 # names...; names = the global name table ("Tiger Sword: Queen", "Sakuya"...);
 # article = item/equipment names, one row per article, name in column 10 ("Restore Pill").
-EXTRA_STANDALONE = {'mission': 28389, 'names': 36916, 'article': 89955}
+def _extra_standalone() -> dict:
+    import game_profile
+    return game_profile.get()['kst_standalone']
 
 
 def add_standalone(qpck_path: str, en_dir: str, extras=None) -> dict:
@@ -88,7 +90,7 @@ def add_standalone(qpck_path: str, en_dir: str, extras=None) -> dict:
     the `extras` tables that have no .pres twin. Run against an UNPATCHED
     bin.qpck: stand-alone entries are only untouched English there."""
     import hashlib
-    extras = EXTRA_STANDALONE if extras is None else extras
+    extras = _extra_standalone() if extras is None else extras
     manifest = load_manifest(en_dir)
     by_md5 = {}
     for key, info in manifest.items():
@@ -118,8 +120,9 @@ def add_standalone(qpck_path: str, en_dir: str, extras=None) -> dict:
                         if not os.path.exists(path):   # never overwrite the saved English
                             with open(path, 'wb') as out:
                                 out.write(raw)
-                        manifest[name] = {'file': name + '.kst', 'locale_path': f'stand-alone entry {idx}',
-                                          'size': len(raw), 'occurrences': []}
+                        if name not in manifest:   # keep the .pres occurrences of tables that have a twin
+                            manifest[name] = {'file': name + '.kst', 'locale_path': f'stand-alone entry {idx}',
+                                              'size': len(raw), 'occurrences': []}
                         found.setdefault(name, []).append(e.index)
     for key, idxs in found.items():
         occ = [o for o in manifest[key]['occurrences'] if not o.get('standalone')]
