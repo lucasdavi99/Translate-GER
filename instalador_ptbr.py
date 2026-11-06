@@ -1,7 +1,8 @@
 """
 Installer of the PT-BR translation for players: applies the `dados/` folder
-made by `main.py export-mod` to the player's own copy of God Eater
-Resurrection (Steam). It ships no game files.
+made by `main.py export-mod` to the player's own copy of the game (Steam;
+God Eater Resurrection or God Eater 2 Rage Burst — mod.json says which, see
+game_profile.py). It ships no game files.
 
 Built into a single .exe with PyInstaller (see build_instalador.bat); the
 `dados` folder sits next to the .exe. Also runs as a plain script:
@@ -31,14 +32,23 @@ from datetime import date
 import blz4
 import data_archive
 import exe_text
+import game_profile
 import kst_archive
 import pstr_archive
 import pres_archive
+import pres_textures
 import qpck_archive
 import texture_tool
 
-GAME_FOLDER = 'GOD EATER RESURRECTION'
 UNDO_NAME = 'ptbr_desinstalar.json'
+
+
+def exe_name():
+    return game_profile.exe_name()
+
+
+def game_folder():
+    return game_profile.get()['folder']
 
 
 def base_dir():
@@ -52,7 +62,7 @@ def find_game_dir():
     library list."""
     here = base_dir()
     for cand in (here, os.path.dirname(here)):
-        if os.path.exists(os.path.join(cand, 'GER.exe')):
+        if os.path.exists(os.path.join(cand, exe_name())):
             return cand
     try:
         import winreg
@@ -66,8 +76,8 @@ def find_game_dir():
         with open(vdf, encoding='utf-8', errors='replace') as f:
             libraries += [p.replace('\\\\', '\\') for p in re.findall(r'"path"\s+"([^"]+)"', f.read())]
     for lib in libraries:
-        cand = os.path.join(lib, 'steamapps', 'common', GAME_FOLDER)
-        if os.path.exists(os.path.join(cand, 'GER.exe')):
+        cand = os.path.join(lib, 'steamapps', 'common', game_folder())
+        if os.path.exists(os.path.join(cand, exe_name())):
             return cand
     return None
 
@@ -88,13 +98,16 @@ class Mod:
     def has(self, part, name='manifest.json', key='files'):
         """True when the mod carries that part (older mods lack kst/ and pstr/)."""
         manifest = self.path(part, name)
-        return os.path.exists(manifest) and bool(self.json(part, name)[key])
+        if not os.path.exists(manifest):
+            return False
+        data = self.json(part, name)
+        return bool(data if key is None else data[key])
 
 
 class Game:
     def __init__(self, folder):
         self.dir = folder
-        self.exe = os.path.join(folder, 'GER.exe')
+        self.exe = os.path.join(folder, exe_name())
         self.bin = os.path.join(folder, 'bin.qpck')
         self.data = os.path.join(folder, 'data.qpck')
         self.patch = os.path.join(folder, 'bin_patch.qpck')
@@ -141,7 +154,7 @@ def check_game_closed(game):
         with open(game.exe, 'r+b'):
             pass
     except PermissionError:
-        raise SystemExit('O jogo está aberto. Feche o God Eater Resurrection e tente de novo.')
+        raise SystemExit(f"O jogo está aberto. Feche o {game_profile.get()['name']} e tente de novo.")
 
 
 def check(game, mod):
@@ -159,10 +172,11 @@ def check(game, mod):
         orig = game.exe
     with open(orig, 'rb') as f:
         if exe_text.Pe(f.read()).section(exe_text.SECTION_NAME):
-            problems.append('O GER.exe já está modificado e o GER.exe.orig não existe. '
+            problems.append(f'O {exe_name()} já está modificado e o {exe_name()}.orig não existe. '
                             'Use "Verificar integridade dos arquivos" na Steam e rode de novo.')
-    if not problems and _sha256(orig) != mod.info['jogo']['ger_exe_sha256']:
-        problems.append('Esta versão do GER.exe é diferente da versão para a qual a tradução foi feita.')
+    want = mod.info['jogo'].get('exe_sha256') or mod.info['jogo'].get('ger_exe_sha256')
+    if not problems and _sha256(orig) != want:
+        problems.append(f'Esta versão do {exe_name()} é diferente da versão para a qual a tradução foi feita.')
 
     bin_index = qpck_archive.read_index(game.bin)
     data_index = qpck_archive.read_index(game.data)
@@ -186,6 +200,9 @@ def check(game, mod):
         bad += data_index[info['qpck_index']].hash != info['hash']
     for idx, info in mod.json('texturas', 'manifest.json').items():
         bad += bin_index[int(idx)].hash != info['hash']
+    if mod.has('texturas_pres', key=None):
+        for info in mod.json('texturas_pres', 'manifest.json').values():
+            bad += bin_index[info['qpck_index']].hash != info['hash']
     if bad:
         problems.append(f'{bad} arquivo(s) interno(s) do jogo não conferem com a versão esperada.')
     return orig, problems
@@ -230,13 +247,13 @@ def install(game, mod):
     undo['incompleta'] = True       # removed only when every step has finished
     game.save_undo(undo)
 
-    print('[1/6] GER.exe (menus, opções, dicas)...')
+    print(f'[1/6] {exe_name()} (menus, opções, dicas)...')
     exe_text.ensure_backup(game.exe)
     translations = mod.json('exe.json')['translations']
     with open(orig, 'rb') as f:
         patched, n = exe_text.build_patched(f.read(), translations)
     if exe_text.verify_patched(patched, translations):
-        raise SystemExit('Falha ao verificar o GER.exe gerado; nada foi alterado nele.')
+        raise SystemExit(f'Falha ao verificar o {exe_name()} gerado; nada foi alterado nele.')
     exe_text.write_exe(game.exe, patched)
     print(f'      {n} linhas')
 
@@ -303,6 +320,24 @@ def install(game, mod):
         _merge(undo['bin'], qpck_archive.patch_entries(game.bin, patches))
         game.save_undo(undo)
     print(f'      {len(patches)} texturas')
+    if mod.has('texturas_pres', key=None):
+        print('      texturas dentro dos .pres (tela de título, opções)...')
+        tex = mod.json('texturas_pres', 'manifest.json')
+        r = pres_textures.apply(game.bin, mod.path('texturas_pres'), tex)
+        _merge(undo['bin'], r['undo'])
+        game.save_undo(undo)
+        n = r['files']
+        if os.path.exists(game.patch):
+            by_hash = {e.hash: e.index for e in qpck_archive.read_index(game.patch)}
+            rp = pres_textures.apply(game.patch, mod.path('texturas_pres'), tex, by_hash)
+            undo.setdefault('patch', {})
+            _merge(undo['patch'], rp['undo'])
+            game.save_undo(undo)
+            r['errors'] += rp['errors']
+            n += rp['files']
+        print(f'      {n} texturas')
+        for e in r['errors'][:10]:
+            print(f'      aviso: {e}')
     undo.pop('incompleta', None)
     undo['versao'] = mod.info['versao']
     undo['instalado_em'] = date.today().isoformat()
@@ -378,7 +413,7 @@ def uninstall(game):
     if os.path.exists(orig):
         with open(orig, 'rb') as f:
             exe_text.write_exe(game.exe, f.read())
-        print('GER.exe original restaurado')
+        print(f'{exe_name()} original restaurado')
     if os.path.exists(game.undo_path):
         os.remove(game.undo_path)
     return True
@@ -415,12 +450,13 @@ def main():
     if not os.path.exists(os.path.join(dados, 'mod.json')):
         raise SystemExit(f'Pasta "dados" não encontrada ao lado do instalador ({dados}).')
     mod = Mod(dados)
+    game_profile.set_game(mod.info.get('jogo_chave', 'ger'))   # mods antigos não têm a chave: GER
     print(f"{mod.info['nome']}  v{mod.info['versao']}\n")
 
     folder = args[0] if args else find_game_dir()
     if not folder:
         folder = input('Pasta do jogo não encontrada. Cole o caminho da pasta '
-                       f'"{GAME_FOLDER}": ').strip().strip('"')
+                       f'"{game_folder()}": ').strip().strip('"')
     game = Game(folder)
     print(f'Jogo: {game.dir}\n')
 

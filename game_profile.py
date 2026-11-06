@@ -14,6 +14,9 @@ PROFILES = {
     'ger': {
         'name': 'God Eater Resurrection',
         'exe': 'GER.exe',
+        'folder': 'GOD EATER RESURRECTION',     # pasta em steamapps/common
+        'dist': 'GER-PTBR',
+        'textures': True,                        # índices de textura conhecidos (texture_tool.KNOWN)
         'db': 'translations.db',
         # .kst que existem só como entrada avulsa do bin.qpck (sem gêmea nos .pres):
         # nome -> índice da entrada em inglês. Achadas pelo texto, ver kst_archive.
@@ -22,6 +25,19 @@ PROFILES = {
     'ge2rb': {
         'name': 'God Eater 2 Rage Burst',
         'exe': 'GE2RB.exe',
+        'folder': 'GOD EATER 2 Rage Burst',
+        'dist': 'GE2RB-PTBR',
+        # Texturas avulsas do bin.qpck (índice -> descrição), com PNGs em textures_ge2rb/<índice>_ptbr.png
+        'textures': {28867: 'Title_Menu_Text (menu principal)'},
+        # Texturas com texto que ficam DENTRO de um .pres (ver pres_textures.py)
+        'pres_textures': [
+            {'key': 'Title_Start', 'qpck_index': 85185, 'set': 2, 'entry_index': 51,
+             'path': 'm001_Title/ssa/pc/ps4_en/fromtga/Title_Start.gnf',
+             'desc': 'Tela de título (PRESS ANY BUTTON)'},
+            {'key': 'Options_Menu_Text', 'qpck_index': 85185, 'set': 2, 'entry_index': 186,
+             'path': 'm001_Title/ssa/pc/ps4_en/fromtga/Options_Menu_Text.gnf',
+             'desc': 'Menu de opções'},
+        ],
         'db': 'translations_ge2rb.db',
         # skill/skill_effect/mission_tgs/article_ex casam por conteúdo com os .pres;
         # 'article' do GE2RB não tem texto legível (itens ficam em article_ex).
@@ -40,8 +56,9 @@ def set_game(key: str):
         raise ValueError(f"Jogo desconhecido: {key!r} (opções: {', '.join(PROFILES)})")
     _current = key
     os.environ['TRANSLATE_GAME'] = key
-    import db
-    db.DB_PATH = db_path()
+    import sys
+    if 'db' in sys.modules:      # o instalador não usa banco: não importa o db à toa
+        sys.modules['db'].DB_PATH = db_path()
 
 
 def key() -> str:

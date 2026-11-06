@@ -5,7 +5,7 @@ the game.
 
     <saida>/dados/
       mod.json            version, game signature, summary
-      exe.json            GER.exe lines: address -> PT-BR text
+      exe.json            game exe lines: address -> PT-BR text
       bin/                translated .tr2 + manifest.json (pres_archive format,
                           every occurrence carries the bin.qpck index hash)
                           + durations.json (caption timing overrides)
@@ -33,6 +33,8 @@ from datetime import date
 import blz4
 import db
 import exe_text
+import game_profile
+import pres_textures
 import qpck_archive
 import texture_tool
 from tr2_injector import inject_tr2
@@ -214,7 +216,7 @@ def _export_exe(out_path, exe_original):
         finfo = conn.execute('SELECT * FROM files WHERE file_kind=?',
                              (exe_text.FILE_KIND,)).fetchone()
         if not finfo or not finfo['reviewed']:
-            return {'linhas': 0}, ['exe: texto do GER.exe não importado ou não revisado']
+            return {'linhas': 0}, [f'exe: texto do {game_profile.exe_name()} não importado ou não revisado']
         rows = conn.execute("""SELECT address, original, translated FROM strings
                                WHERE file_id=? AND translated != '' AND address IS NOT NULL""",
                             (finfo['id'],)).fetchall()
@@ -242,8 +244,14 @@ def _export_exe(out_path, exe_original):
 def _export_textures(out_dir, bin_qpck, bin_index):
     os.makedirs(out_dir, exist_ok=True)
     manifest = {}
-    for index, desc in texture_tool.KNOWN.items():
-        png = os.path.join(TEXTURE_PNGS, f'{index}_ptbr.png')
+    known = game_profile.get()['textures']
+    png_dir = TEXTURE_PNGS
+    if known is True:                       # GER: índices de texture_tool.KNOWN
+        known = texture_tool.KNOWN
+    else:                                   # outros jogos: pasta própria
+        png_dir = os.path.join(os.path.dirname(TEXTURE_PNGS), 'textures_' + game_profile.key())
+    for index, desc in known.items():
+        png = os.path.join(png_dir, f'{index}_ptbr.png')
         if not os.path.exists(png):
             continue
         current = texture_tool.read_entry(bin_qpck, index)
@@ -262,14 +270,20 @@ def _export_textures(out_dir, bin_qpck, bin_index):
     return {'texturas': len(manifest)}, []
 
 
+def _export_pres_textures(out_dir, bin_qpck, bin_index):
+    png_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'textures_' + game_profile.key())
+    manifest = pres_textures.build_for_mod(bin_qpck, png_dir, out_dir, bin_index)
+    return {'texturas': len(manifest)}, []
+
+
 def export_mod(game_dir, out_dir, version, progress_cb=None):
     """Write <out_dir>/dados from the database. Returns a summary dict with
     the per-part counts and every problem that kept something out."""
-    exe = os.path.join(game_dir, 'GER.exe')
+    exe = os.path.join(game_dir, game_profile.exe_name())
     exe_original = exe_text.backup_path(exe) if os.path.exists(exe_text.backup_path(exe)) else exe
     with open(exe_original, 'rb') as f:
         if exe_text.Pe(f.read()).section(exe_text.SECTION_NAME):
-            raise ValueError(f'{exe_original} já está traduzido e não há GER.exe.orig')
+            raise ValueError(f'{exe_original} já está traduzido e não há {os.path.basename(exe)}.orig')
     bin_qpck = os.path.join(game_dir, 'bin.qpck')
     data_qpck = os.path.join(game_dir, 'data.qpck')
     bin_index = qpck_archive.read_index(bin_qpck)
@@ -288,16 +302,18 @@ def export_mod(game_dir, out_dir, version, progress_cb=None):
         'pstr': (_export_pstr, (os.path.join(dados, 'pstr'), bin_index)),
         'data': (_export_data, (os.path.join(dados, 'data'), data_index)),
         'texturas': (_export_textures, (os.path.join(dados, 'texturas'), bin_qpck, bin_index)),
+        'texturas_pres': (_export_pres_textures, (os.path.join(dados, 'texturas_pres'), bin_qpck, bin_index)),
     }.items():
         summary[part], p = fn(*args)
         problems += p
 
     _write_json(os.path.join(dados, MOD_VERSION_FILE), {
-        'nome': 'God Eater Resurrection - Tradução PT-BR',
+        'nome': f"{game_profile.get()['name']} - Tradução PT-BR",
         'versao': version,
         'gerado_em': date.today().isoformat(),
+        'jogo_chave': game_profile.key(),
         'jogo': {
-            'ger_exe_sha256': _sha256(exe_original),
+            'exe_sha256': _sha256(exe_original),
             'bin_entradas': len(bin_index),
             'data_entradas': len(data_index),
         },

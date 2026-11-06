@@ -6,3 +6,5 @@ translations.db
 mod_dist/
 build/
 translations.db-*
+translations_ge2rb.db*
+ge2rb/pres/

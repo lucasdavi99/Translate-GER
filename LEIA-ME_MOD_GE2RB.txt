@@ -1,0 +1,58 @@
+GOD EATER 2 RAGE BURST - TRADUÇÃO PT-BR
+=======================================
+
+VERSÃO DE TESTE: traduz só uma amostra (menus básicos, uma cena de abertura e
+alguns nomes de missão). Tradução para português do Brasil de diálogos, menus, legendas, itens,
+enciclopédia, opções e do menu inicial. Feita para a versão Steam do jogo.
+
+Este pacote NÃO contém arquivos do jogo: o instalador aplica a tradução nos
+arquivos da sua própria cópia.
+
+
+COMO INSTALAR
+-------------
+1. Feche o jogo.
+2. Extraia esta pasta em qualquer lugar (o .exe precisa ficar junto da
+   pasta "dados").
+3. Abra "Instalar Traducao PT-BR.exe" e escolha a opção 1 ("Instalar").
+   - O instalador encontra o jogo pela Steam. Se não encontrar, cole o
+     caminho da pasta "GOD EATER 2 Rage Burst" quando ele pedir.
+4. No jogo, deixe o idioma em INGLÊS (a tradução ocupa o lugar do inglês).
+
+Espaço necessário: cerca de 2 GB livres no disco do jogo.
+
+
+COMO ATUALIZAR PARA UMA VERSÃO NOVA
+-----------------------------------
+Baixe o pacote novo, abra o "Instalar Traducao PT-BR.exe" dele e escolha a
+opção 1 ("Atualizar"). Você NÃO precisa desinstalar antes: o instalador
+mostra qual versão está instalada, desfaz a anterior sozinho e instala a
+nova. Se algo impedir a atualização (por exemplo, o jogo foi atualizado
+pela Steam), ele avisa ANTES de mexer em qualquer arquivo.
+Cada instalação deixa cerca de 2 GB de dados antigos no jogo; durante a
+atualização o instalador oferece liberar esse espaço (opção "s"). Se
+preferir, faça isso depois pela opção 3.
+
+
+COMO DESINSTALAR
+----------------
+Abra o instalador e escolha a opção 2. O jogo volta exatamente ao original.
+Também funciona: Steam > botão direito no jogo > Propriedades > Arquivos
+instalados > "Verificar integridade dos arquivos".
+
+Depois de desinstalar, a opção 3 (Compactar) devolve o espaço que a
+instalação ocupou.
+
+
+ATUALIZAÇÕES DO JOGO
+--------------------
+Se a Steam atualizar o jogo ou verificar os arquivos, a tradução some.
+É só rodar o instalador de novo. Se ele disser que a versão do jogo é
+diferente, aguarde uma versão nova da tradução.
+
+
+PROBLEMAS
+---------
+- "O jogo está aberto": feche o jogo (e o launcher) e tente de novo.
+- O antivírus reclamou do .exe: ele foi gerado com PyInstaller, o que às
+  vezes causa falso positivo.

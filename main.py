@@ -177,6 +177,16 @@ def cmd_pres_revert(args):
     print(f"Revertidas {n} entrada(s) em {args.qpck}")
 
 
+def cmd_pres_tex_export(args):
+    import pres_textures
+    try:
+        info = pres_textures.export_png(args.qpck, args.nome, args.png)
+    except Exception as e:
+        print(f"ERRO: {e}", file=sys.stderr)
+        sys.exit(1)
+    print(f"{args.nome} → {args.png}  ({info['width']}x{info['height']})")
+
+
 def cmd_kst_extract(args):
     try:
         r = kst_archive.extract(args.qpck, args.output_dir, country=args.country,
@@ -661,6 +671,12 @@ def build_parser():
     p_mt.add_argument('--chars', type=int, help='Teto de caracteres nesta execução')
     p_mt.add_argument('--dry-run', action='store_true', help='Só contabiliza, não chama a API')
     p_mt.set_defaults(func=cmd_mt_run)
+
+    p_pt = sub.add_parser('pres-tex-export', help='Exportar para PNG uma textura que fica dentro de um .pres (perfil do jogo)')
+    p_pt.add_argument('qpck', help='Caminho do bin.qpck')
+    p_pt.add_argument('nome', help='Nome da textura (ex.: Title_Start, Options_Menu_Text)')
+    p_pt.add_argument('png', help='PNG de saída')
+    p_pt.set_defaults(func=cmd_pres_tex_export)
 
     p_pc = sub.add_parser('qpck-compact', help='Remover espaço morto deixado por patches sucessivos')
     p_pc.add_argument('qpck', help='Arquivo .qpck a compactar')

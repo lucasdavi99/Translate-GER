@@ -1,0 +1,129 @@
+{
+ "files": {
+  "mission_tgs": {
+   "file": "mission_tgs.kst",
+   "locale_path": "bin/resconv_pc/data/Locale/exported/en/mission_tgs.kst",
+   "size": 8794,
+   "occurrences": [
+    {
+     "qpck_index": 73835,
+     "country": 0,
+     "set": 2,
+     "entry_index": 0
+    },
+    {
+     "qpck_index": 114768,
+     "standalone": true
+    }
+   ]
+  },
+  "mission_trial": {
+   "file": "mission_trial.kst",
+   "locale_path": "bin/resconv_pc/data/GameData/g999_Base/db/mission/Tr2/mission_trial.kst",
+   "size": 81143,
+   "occurrences": [
+    {
+     "qpck_index": 73977,
+     "country": 0,
+     "set": 2,
+     "entry_index": 0
+    },
+    {
+     "qpck_index": 92796,
+     "standalone": true
+    }
+   ]
+  },
+  "article_ex": {
+   "file": "article_ex.kst",
+   "locale_path": "bin/resconv_pc/data/Locale/exported/en/article_ex.kst",
+   "size": 209506,
+   "occurrences": [
+    {
+     "qpck_index": 85185,
+     "country": 0,
+     "set": 2,
+     "entry_index": 18
+    },
+    {
+     "qpck_index": 129421,
+     "country": 0,
+     "set": 2,
+     "entry_index": 37
+    },
+    {
+     "qpck_index": 133816,
+     "country": 0,
+     "set": 2,
+     "entry_index": 37
+    },
+    {
+     "qpck_index": 118587,
+     "standalone": true
+    }
+   ]
+  },
+  "skill": {
+   "file": "skill.kst",
+   "locale_path": "bin/resconv_pc/data/Locale/exported/en/skill.kst",
+   "size": 98102,
+   "occurrences": [
+    {
+     "qpck_index": 85185,
+     "country": 0,
+     "set": 2,
+     "entry_index": 35
+    },
+    {
+     "qpck_index": 132104,
+     "country": 0,
+     "set": 2,
+     "entry_index": 283
+    },
+    {
+     "qpck_index": 135130,
+     "standalone": true
+    }
+   ]
+  },
+  "skill_effect": {
+   "file": "skill_effect.kst",
+   "locale_path": "bin/resconv_pc/data/Locale/exported/en/skill_effect.kst",
+   "size": 42903,
+   "occurrences": [
+    {
+     "qpck_index": 132104,
+     "country": 0,
+     "set": 2,
+     "entry_index": 284
+    },
+    {
+     "qpck_index": 85290,
+     "standalone": true
+    }
+   ]
+  },
+  "mission": {
+   "file": "mission.kst",
+   "locale_path": "stand-alone entry 44174",
+   "size": 524045,
+   "occurrences": [
+    {
+     "qpck_index": 44174,
+     "standalone": true
+    }
+   ]
+  },
+  "names": {
+   "file": "names.kst",
+   "locale_path": "stand-alone entry 140882",
+   "size": 941180,
+   "occurrences": [
+    {
+     "qpck_index": 140882,
+     "standalone": true
+    }
+   ]
+  }
+ }
+}
