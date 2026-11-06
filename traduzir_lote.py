@@ -30,7 +30,7 @@ sys.path.insert(0, HERE)
 
 import game_profile  # noqa: E402
 
-TAG = re.compile(r'<[^>]+>|%[-+0 #]*[0-9]*(?:\.[0-9]+)?[dsfxXcu]|\{[^}]*\}')
+TAG = re.compile(r'<[^>]+>|(?<![0-9])%[-+0 #]*[0-9]*(?:\.[0-9]+)?[dsfxXcu]|\{[^}]*\}')
 ORIGIN = 'claude'
 
 # Largura máxima de linha (caracteres) por tipo de caixa, medida no inglês do jogo
@@ -60,9 +60,11 @@ def _strip_end(text):
     return (text[:m.start()], m.group(1)) if m and not text.endswith('<br>') else (text, '')
 
 
-def reflow(text, name_field):
+def reflow(text, name_field, filename=''):
     """Reajusta a quebra de linha só se alguma linha passar da largura da caixa."""
     width = WIDTH.get(name_field)
+    if 'tutorial' in filename:      # legendas de tutorial têm linhas de até ~105 col. no original
+        width = 115
     nl = _newline(name_field)
     if not width:
         return text
@@ -154,12 +156,12 @@ def cmd_ingest(args):
     pairs, by_kind = [], {}
     with db.get_conn() as conn:
         for sid, pt in T.items():
-            r = conn.execute("""SELECT s.original, f.name_field, f.file_kind FROM strings s
+            r = conn.execute("""SELECT s.original, f.name_field, f.file_kind, f.filename FROM strings s
                                 JOIN files f ON f.id = s.file_id WHERE s.id=?""", (int(sid),)).fetchone()
             if not r:
                 print(f'id {sid}: não existe'); bad += 1
                 continue
-            pt = reflow(pt, r['name_field'])
+            pt = reflow(pt, r['name_field'], r['filename'])
             issues = check(r['original'], pt, r['name_field'])
             if issues:
                 print(f"id {sid}: {'; '.join(issues)}  | {r['original'][:60]!r}"); bad += 1
