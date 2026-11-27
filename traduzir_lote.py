@@ -35,7 +35,7 @@ ORIGIN = 'claude'
 
 # Largura máxima de linha (caracteres) por tipo de caixa, medida no inglês do jogo
 WIDTH = {'Event': 70, 'anagura_progress': 70, 'character_progress': 70, 'caption_text': 80,
-         'mission': 62, 'mission_trial': 62, 'mission_tgs': 62}
+         'mission': 62, 'mission_trial': 62, 'mission_tgs': 62, 'norn_topic': 62}
 MAX_LINES = {'Event': 8, 'caption_text': 3, 'mission': 7, 'mission_trial': 6, 'mission_tgs': 6}
 # campos cuja quebra de linha é '\n' (os demais usam '<br>')
 RAW_NEWLINE = {'caption_text', 'mission', 'mission_trial', 'mission_tgs'}
@@ -92,9 +92,11 @@ def reflow(text, name_field, filename=''):
     lines = body.split(nl)
     if all(len(l) <= width for l in lines):
         return text
-    words = body.replace(nl, ' ').split(' ')
-    wrapped = textwrap.wrap(' '.join(words), width=width, break_long_words=False)
-    return nl.join(wrapped) + tail
+    # parágrafos (linha em branco) são preservados; só cada parágrafo é requebrado
+    paras = [nl.join(textwrap.wrap(p.replace(nl, ' '), width=width, break_long_words=False))
+             if any(len(l) > width for l in p.split(nl)) else p
+             for p in body.split(nl * 2)]
+    return (nl * 2).join(paras) + tail
 
 
 def check(original, pt, name_field):
