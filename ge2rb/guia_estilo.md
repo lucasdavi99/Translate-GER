@@ -19,7 +19,7 @@ Regras que mantêm as traduções consistentes entre lotes. Atualizar sempre que
 | God Arc / God Eater | God Arc / God Eater |
 | God Arc Soldier | Soldado God Arc |
 | Fenrir | Fenrir |
-| Far East Branch / Glasgow Branch | Sucursal do Extremo Oriente / Sucursal de Glasgow |
+| Far East Branch / Glasgow Branch | Filial do Extremo Oriente / Filial de Glasgow (nunca "Sucursal") |
 | Defense Unit | Unidade de Defesa |
 | Blood (unit) / Blood Unit / Blood Special Forces | Blood / Unidade Blood / Forças Especiais Blood |
 | Blood Art(s) (BA) | Arte(s) de Sangue (AS) |
