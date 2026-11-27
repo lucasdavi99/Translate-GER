@@ -86,7 +86,7 @@ def reflow(text, name_field, filename=''):
     if 'tutorial' in filename:      # legendas de tutorial têm linhas de até ~105 col. no original
         width = 115
     nl = _newline(name_field)
-    if not width:
+    if not width or (nl == '<br>' and '\n' in text):    # caixa que já usa '\n' (tutorial_text)
         return text
     body, tail = _strip_end(text)
     lines = body.split(nl)
