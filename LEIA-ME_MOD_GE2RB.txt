@@ -1,9 +1,11 @@
 GOD EATER 2 RAGE BURST - TRADUÇÃO PT-BR
 =======================================
 
-VERSÃO DE TESTE: traduz só uma amostra (menus básicos, uma cena de abertura e
-alguns nomes de missão). Tradução para português do Brasil de diálogos, menus, legendas, itens,
-enciclopédia, opções e do menu inicial. Feita para a versão Steam do jogo.
+VERSÃO DE TESTE, ainda sem revisão. Traduz para português do Brasil as cenas,
+os diálogos, as missões, a maior parte dos menus, habilidades, descrições e os
+textos longos da enciclopédia, além do menu inicial. Ainda ficam em inglês as
+legendas de voz em combate, os nomes de muitos itens e parte do banco de dados.
+Feita para a versão Steam do jogo.
 
 Este pacote NÃO contém arquivos do jogo: o instalador aplica a tradução nos
 arquivos da sua própria cópia.
