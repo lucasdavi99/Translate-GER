@@ -34,8 +34,28 @@ TAG = re.compile(r'<[^>]+>|(?<![0-9])%[-+0 #]*[0-9]*(?:\.[0-9]+)?[dsfxXcu]|\{[^}
 ORIGIN = 'claude'
 
 # Largura máxima de linha (caracteres) por tipo de caixa, medida no inglês do jogo
-WIDTH = {'Event': 70, 'anagura_progress': 70, 'character_progress': 70, 'caption_text': 80}
-MAX_LINES = {'Event': 8, 'caption_text': 3}
+WIDTH = {'Event': 70, 'anagura_progress': 70, 'character_progress': 70, 'caption_text': 80,
+         'mission': 62, 'mission_trial': 62, 'mission_tgs': 62}
+MAX_LINES = {'Event': 8, 'caption_text': 3, 'mission': 7, 'mission_trial': 6, 'mission_tgs': 6}
+# campos cuja quebra de linha é '\n' (os demais usam '<br>')
+RAW_NEWLINE = {'caption_text', 'mission', 'mission_trial', 'mission_tgs'}
+
+
+def _kst_limits(conn):
+    """{texto original: máximo de bytes UTF-8} das tabelas .kst: o menor entre todas as
+    ocorrências, porque a tradução vale para todas (estourar o buffer derruba o jogo)."""
+    path = os.path.join(HERE, game_profile.key(), 'kst_en', 'limites.json')
+    with open(path, encoding='utf-8') as f:
+        limits = json.load(f)
+    out = {}
+    for r in conn.execute("""SELECT s.original, s.string_index, f.filename FROM strings s
+                             JOIN files f ON f.id = s.file_id WHERE f.file_kind='kst'"""):
+        lim = limits.get(r['filename'], [])
+        i = r['string_index']
+        if i < len(lim) and lim[i] is not None:
+            cap = lim[i] - 1        # o tamanho guardado inclui o NUL
+            out[r['original']] = min(cap, out.get(r['original'], cap))
+    return out
 
 
 def _db():
@@ -51,7 +71,7 @@ def _load_py(path):
 
 
 def _newline(name_field):
-    return '\n' if name_field == 'caption_text' else '<br>'
+    return '\n' if name_field in RAW_NEWLINE else '<br>'
 
 
 def _strip_end(text):
@@ -125,6 +145,7 @@ def cmd_show(args):
             pend = [r for r in pend if r['id'] > args.depois]
         last_file, last_speaker, shown = None, '', 0
         rows_cache = {}
+        limits = _kst_limits(conn) if any(r['file_kind'] == 'kst' for r in pend) else {}
         for r in pend:
             if shown >= args.n:
                 break
@@ -144,7 +165,10 @@ def cmd_show(args):
                     break
             tag = f'[{speaker}] ' if speaker and speaker != last_speaker else ''
             last_speaker = speaker or last_speaker
-            print(f"{r['id']}\t{tag}{r['original']}".replace('\n', '⏎'))
+            cap = ''
+            if r['file_kind'] == 'kst':
+                tag, cap = '', f"(max {limits.get(r['original'], '?')}) "
+            print(f"{r['id']}\t{cap}{tag}{r['original']}".replace('\n', '⏎'))
             shown += 1
         print(f'\n-- {shown} de {len(pend)} pendentes (textos distintos) --')
 
@@ -155,6 +179,7 @@ def cmd_ingest(args):
     ok = bad = 0
     pairs, by_kind = [], {}
     with db.get_conn() as conn:
+        limits = None
         for sid, pt in T.items():
             r = conn.execute("""SELECT s.original, f.name_field, f.file_kind, f.filename FROM strings s
                                 JOIN files f ON f.id = s.file_id WHERE s.id=?""", (int(sid),)).fetchone()
@@ -163,6 +188,13 @@ def cmd_ingest(args):
                 continue
             pt = reflow(pt, r['name_field'], r['filename'])
             issues = check(r['original'], pt, r['name_field'])
+            if r['file_kind'] == 'kst':
+                limits = _kst_limits(conn) if limits is None else limits
+                cap, size = limits.get(r['original']), len(pt.encode('utf-8'))
+                if cap is None:
+                    issues.append('sem limite conhecido')
+                elif size > cap:
+                    issues.append(f'{size} bytes > {cap}')
             if issues:
                 print(f"id {sid}: {'; '.join(issues)}  | {r['original'][:60]!r}"); bad += 1
                 continue
