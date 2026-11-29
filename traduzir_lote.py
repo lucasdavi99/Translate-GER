@@ -35,10 +35,12 @@ ORIGIN = 'claude'
 
 # Largura máxima de linha (caracteres) por tipo de caixa, medida no inglês do jogo
 WIDTH = {'Event': 70, 'anagura_progress': 70, 'character_progress': 70, 'caption_text': 80,
-         'mission': 62, 'mission_trial': 62, 'mission_tgs': 62, 'norn_topic': 62}
-MAX_LINES = {'Event': 8, 'caption_text': 3, 'mission': 7, 'mission_trial': 6, 'mission_tgs': 6}
+         'mission': 62, 'mission_trial': 62, 'mission_tgs': 62, 'norn_topic': 62,
+         'src_voiceevent_text': 62}
+MAX_LINES = {'Event': 8, 'caption_text': 3, 'mission': 7, 'mission_trial': 6, 'mission_tgs': 6,
+             'src_voiceevent_text': 3}
 # campos cuja quebra de linha é '\n' (os demais usam '<br>')
-RAW_NEWLINE = {'caption_text', 'mission', 'mission_trial', 'mission_tgs'}
+RAW_NEWLINE = {'caption_text', 'mission', 'mission_trial', 'mission_tgs', 'src_voiceevent_text'}
 
 
 def _kst_limits(conn):

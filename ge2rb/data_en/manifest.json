@@ -41,6 +41,18 @@
    "qpck_index": 80961,
    "name_field": "norn_topic",
    "hash": 13586010254722882271
+  },
+  "src_voiceevent_text_6C1CBEC6302A5DF8": {
+   "file": "src_voiceevent_text_6C1CBEC6302A5DF8.tr2",
+   "qpck_index": 46345,
+   "name_field": "src_voiceevent_text",
+   "hash": 7790311213865000440
+  },
+  "src_voiceevent_text_CD913FF4F85CA0FA": {
+   "file": "src_voiceevent_text_CD913FF4F85CA0FA.tr2",
+   "qpck_index": 88294,
+   "name_field": "src_voiceevent_text",
+   "hash": 14812690970769662202
   }
  }
 }

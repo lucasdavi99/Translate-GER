@@ -58,7 +58,8 @@ def _looks_english(strings_data: list) -> bool:
 # explicit rather than importing every .tr2 in the container — most of the
 # 27,771 entries are per-mission/per-enemy source tables that data.qpck-editing
 # never affects at runtime (see INVESTIGACAO_TEXTO_RUNTIME.md).
-TARGET_TABLES = {'norn_topic', 'showpiece'}
+# src_voiceevent_text: legendas das falas de voz do GE2RB (os .pstr/.pres só guardam o id).
+TARGET_TABLES = {'norn_topic', 'showpiece', 'src_voiceevent_text'}
 
 
 def find_english_tables(qpck_path: str, progress_cb=None) -> list:
