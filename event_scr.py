@@ -12,7 +12,7 @@ relevant here:
       @    <duration_ms> <fadein> <fadeout> <tr2_row_1based>
 
   ScheduleList
-      <timestamp_seconds, 8 decimals>
+      <timestamp_seconds, 3 or 8 decimals>
           Program <opaque bytes> Factor Table:Caption_207
           ... (any number of other Program lines, not just captions)
 
@@ -54,7 +54,9 @@ import re
 CAPTION_RE = re.compile(
     r'Caption_(\d+) \r\n\t@\t(\d+) (\d+) (\d+) (\d+) \r\n'
 )
-TIMESTAMP_RE = re.compile(r'\r\n\t(\d+\.\d{8}) \r\n')
+# seconds, with 8 decimals in GER and 3 in GE2RB; scenes that play a
+# pre-rendered movie also drop the space before the line break
+TIMESTAMP_RE = re.compile(r'\r\n\t(\d+\.\d+) ?(?=\r\n)')
 CAPTION_TRIGGER_RE = re.compile(r'Factor Table:Caption_(\d+) \r\n')
 
 
@@ -88,11 +90,11 @@ def parse_event_scr(raw: bytes) -> dict:
             'span': m.span(2),
         })
 
+    schedule_list_start = text.index('ScheduleList')
     schedule = []
-    for m in TIMESTAMP_RE.finditer(text):
+    for m in TIMESTAMP_RE.finditer(text, schedule_list_start):
         schedule.append({'value': float(m.group(1)), 'span': m.span(1)})
 
-    schedule_list_start = text.index('ScheduleList')
     triggers = {}
     for idx, entry in enumerate(schedule):
         block_start = entry['span'][1]
@@ -101,8 +103,10 @@ def parse_event_scr(raw: bytes) -> dict:
         for tm in CAPTION_TRIGGER_RE.finditer(block):
             triggers[tm.group(1)] = idx
 
-    if schedule and schedule[0]['span'][0] < schedule_list_start:
-        raise ValueError("timestamp encontrado fora do ScheduleList — regex ambíguo neste arquivo")
+    # Without triggers nothing can be capped and every duration edit would be
+    # skipped silently (what happened to GE2RB), so fail loudly instead.
+    if captions and not triggers:
+        raise ValueError("nenhuma legenda encontrada no ScheduleList — formato de Event.scr desconhecido")
 
     return {'text': text, 'captions': captions, 'schedule': schedule, 'triggers': triggers}
 
