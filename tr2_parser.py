@@ -58,6 +58,27 @@ def _split_cursor_prefix(text: str) -> tuple:
     return text[:close + 1], text[close + 1:]
 
 
+def _raw_if_lossy(col_bytes: bytes, pos: int, next_pos: int, text: str, ctype: str):
+    """The cell's original bytes when `text` cannot reproduce them (some
+    tables keep non-UTF-8 data in string columns), else None. The writer copies
+    them back instead of writing U+FFFD over them."""
+    if ctype in ('UTF-16', 'UTF-16LE'):
+        raw, codec = bytes(col_bytes[pos:next_pos - 2]), 'utf-16-le'
+    else:
+        raw, codec = bytes(col_bytes[pos:next_pos - 1]), 'ascii' if ctype == 'ASCII' else 'utf-8'
+    return raw if text.encode(codec, errors='replace') != raw else None
+
+
+def _has_byte_page_table(col_bytes: bytes, pos: int, ctype: str, slots: int) -> bool:
+    """8-bit columns (npc_call_npc.tr2) carry the same page table as
+    tutorial_text, but in raw bytes: FF FF, one u16 per slot (byte offset of the
+    slot from the start of the row), FF FF. The u16s contain NULs, so it has to
+    be skipped before splitting the row into strings."""
+    end = pos + 4 + 2 * slots
+    return (ctype not in ('UTF-16', 'UTF-16LE') and slots > 1 and end <= len(col_bytes)
+            and col_bytes[pos:pos + 2] == b'\xff\xff' and col_bytes[end - 2:end] == b'\xff\xff')
+
+
 def _decode_column(col_bytes: bytes, ctype: str, array_size: int, cell_count: int, col_id: int):
     """Parse the cells of a string column. The offset table has one entry
     per row (cell_count offsets) regardless of array_size. For array_size<=1
@@ -80,13 +101,19 @@ def _decode_column(col_bytes: bytes, ctype: str, array_size: int, cell_count: in
             cells.extend({'valid': False, 'text': '', 'prefix': ''} for _ in range(effective_array))
             continue
         pos = off
-        for _ in range(effective_array):
+        byte_table = _has_byte_page_table(col_bytes, pos, ctype, effective_array)
+        if byte_table:
+            pos += 4 + 2 * effective_array
+        for slot in range(effective_array):
+            start = pos
             text, pos = _decode_one_string(col_bytes, pos, ctype, col_id)
+            raw = _raw_if_lossy(col_bytes, start, pos, text, ctype)
             if effective_array > 1:
                 prefix, text = _split_cursor_prefix(text)
             else:
                 prefix = ''
-            cells.append({'valid': True, 'text': text, 'prefix': prefix})
+            cells.append({'valid': True, 'text': text, 'prefix': prefix, 'raw': raw,
+                          'byte_table': byte_table and slot == 0})
     return cells
 
 
@@ -204,6 +231,7 @@ def parse_tr2(filepath: str) -> dict:
 
         cells = _decode_column(col_bytes, ctype, array_size, cell_count, col['id'])
         column_entry['cells'] = cells
+        column_entry['original_blob'] = col_bytes
 
         # Between the offset table and the first string the game keeps a small
         # gap — normally 8 bytes holding last_mark + 4 zeros, but a few tables

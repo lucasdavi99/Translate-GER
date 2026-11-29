@@ -41,6 +41,19 @@ def _rebuild_page_table(prefix: str, texts: list, ctype: str) -> str:
     return chr(PAGE_TABLE_MARK) + ''.join(chr(u) for u in table) + chr(PAGE_TABLE_MARK)
 
 
+def _byte_page_table(chunks: list) -> bytes:
+    """FF FF, byte offset of each slot from the start of the row, FF FF
+    (see tr2_parser._has_byte_page_table)."""
+    pos = 4 + 2 * len(chunks)
+    table = []
+    for chunk in chunks:
+        if pos > 0xFFFF:
+            raise ValueError(f"Linha grande demais para a tabela de páginas ({pos} bytes)")
+        table.append(pos)
+        pos += len(chunk)
+    return b'\xff\xff' + struct.pack(f'<{len(table)}H', *table) + b'\xff\xff'
+
+
 def encoding_issues(json_path: str, original_tr2_path: str) -> list:
     """Translations that the target column cannot represent.
 
@@ -124,16 +137,23 @@ def _build_editable_column(col: dict, translations: dict) -> bytes:
         if not cells[base]['valid']:
             continue  # whole row absent, like GECV's invalid_offset_list
         offsets[row] = cursor
-        texts = []
-        for a in range(effective_array):
-            text = translations.get((col['id'], base + a))
-            texts.append(text or cells[base + a]['text'])
+        done = [translations.get((col['id'], base + a)) for a in range(effective_array)]
+        texts = [t or cells[base + a]['text'] for a, t in enumerate(done)]
         # The marker stripped at parse time (see _split_cursor_prefix) isn't
         # something a translator edits, so it's glued back onto slot 0 here —
         # but rebuilt, not copied, when it is a page table.
         prefix = _rebuild_page_table(cells[base].get('prefix', ''), texts, col['type'])
+        chunks = []
         for a, text in enumerate(texts):
-            encoded = _encode_cell((prefix if a == 0 else '') + text, col['type'])
+            raw = cells[base + a].get('raw')
+            if raw is not None and not done[a]:
+                # untouched cell the decoded text cannot reproduce
+                chunks.append(raw + (b'\x00\x00' if col['type'] in ('UTF-16', 'UTF-16LE') else b'\x00'))
+            else:
+                chunks.append(_encode_cell((prefix if a == 0 else '') + text, col['type']))
+        if cells[base].get('byte_table'):
+            chunks[0] = _byte_page_table(chunks) + chunks[0]
+        for encoded in chunks:
             body += encoded
             cursor += len(encoded)
 
@@ -240,7 +260,12 @@ def inject_tr2(json_path: str, original_tr2_path: str, output_path: str) -> str:
         # a crash confined to whichever scene loads it.
         out += b'\x00' * ((-len(out)) % 16)
         col_start = len(out)
-        blob = _build_editable_column(col, translations) if col['editable'] else col['raw_blob']
+        if not col['editable']:
+            blob = col['raw_blob']
+        elif len(col.get('gap') or b'') >= 8 and not any(k[0] == col['id'] for k in translations):
+            blob = col['original_blob']     # nothing to change: copy it verbatim
+        else:
+            blob = _build_editable_column(col, translations)
         out += blob
         index_entries.append((col['id'], col_start, col['magic'], len(blob)))
 
