@@ -11,8 +11,8 @@ arquivos da sua própria cópia.
 COMO INSTALAR
 -------------
 1. Feche o jogo.
-2. Extraia esta pasta em qualquer lugar (o .exe precisa ficar junto da
-   pasta "dados").
+2. Extraia esta pasta em qualquer lugar (o .exe precisa ficar junto das
+   pastas "dados" e "_internal").
 3. Abra "Instalar Traducao PT-BR.exe" e escolha a opção 1 ("Instalar").
    - O instalador encontra o jogo pela Steam. Se não encontrar, cole o
      caminho da pasta "GOD EATER RESURRECTION" quando ele pedir.

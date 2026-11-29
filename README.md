@@ -130,10 +130,10 @@ jogador, com desinstalação exata.
 # 1. Gera mod_dist/GER-PTBR/dados a partir do banco (lê GER.exe.orig, bin.qpck e data.qpck)
 python main.py export-mod "C:\...\GOD EATER RESURRECTION" mod_dist/GER-PTBR --versao 0.1
 
-# 2. Gera "Instalar Traducao PT-BR.exe" (PyInstaller) e copia o LEIA-ME
+# 2. Gera "Instalar Traducao PT-BR.exe" + _internal/ (PyInstaller) e copia o LEIA-ME
 build_instalador.bat
 
-# 3. Compacte mod_dist/GER-PTBR (exe + dados + LEIA-ME.txt) e publique
+# 3. Compacte mod_dist/GER-PTBR (exe + _internal + dados + LEIA-ME.txt) e publique
 ```
 
 O que o instalador (`instalador_ptbr.py`) faz:
