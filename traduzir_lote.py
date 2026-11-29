@@ -227,6 +227,12 @@ def cmd_status(args):
                 print(f"{r['k'] + ' / ' + str(r['nf']):38} {tot[0]:>9} {dist_done:>8} {tot[2] or 0:>13}")
 
 
+# Quanto a legenda pode ficar além do tempo do estúdio. A voz passa do tempo do inglês (visto em
+# jogo na cena de abertura), então a legenda deve ficar até a próxima; o teto vale para pausas
+# longas, e o export nunca deixa passar do início da legenda seguinte (event_scr._cap_duration).
+SOBRA_MS = 2500
+
+
 def cmd_duracoes(args):
     db = _db()
     pres_dir = os.path.join(HERE, 'ge2rb', 'pres')
@@ -250,11 +256,7 @@ def cmd_duracoes(args):
                     continue
                 en, pt = len(s['original'].replace('\n', ' ')), len(s['translated'].replace('\n', ' '))
                 ratio = pt / max(1, en)
-                if ratio <= 1.0:
-                    conn.execute('UPDATE strings SET duration_ms_override=NULL WHERE file_id=? AND string_index=?',
-                                 (f['id'], int(row)))
-                    continue
-                new = int(round(ms * min(ratio, 2.5)))
+                new = max(int(round(ms * min(ratio, 2.5))), ms + SOBRA_MS)
                 conn.execute('UPDATE strings SET duration_ms_override=? WHERE file_id=? AND string_index=?',
                              (new, f['id'], int(row)))
                 set_n += 1
