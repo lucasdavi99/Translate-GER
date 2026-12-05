@@ -59,7 +59,9 @@ def _looks_english(strings_data: list) -> bool:
 # 27,771 entries are per-mission/per-enemy source tables that data.qpck-editing
 # never affects at runtime (see INVESTIGACAO_TEXTO_RUNTIME.md).
 # src_voiceevent_text: legendas das falas de voz do GE2RB (os .pstr/.pres só guardam o id).
-TARGET_TABLES = {'norn_topic', 'showpiece', 'src_voiceevent_text'}
+# source_code_musennpc: falas de rádio dos companheiros (ex.: ao fim da missão);
+# karma: descrições das melhorias de arma. Ambas também só do GE2RB.
+TARGET_TABLES = {'norn_topic', 'showpiece', 'src_voiceevent_text', 'source_code_musennpc', 'karma'}
 
 
 def find_english_tables(qpck_path: str, progress_cb=None) -> list:

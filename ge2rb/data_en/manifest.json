@@ -53,6 +53,42 @@
    "qpck_index": 88294,
    "name_field": "src_voiceevent_text",
    "hash": 14812690970769662202
+  },
+  "karma_0B83CDC86E62441E": {
+   "file": "karma_0B83CDC86E62441E.tr2",
+   "qpck_index": 4989,
+   "name_field": "karma",
+   "hash": 829733017095390238
+  },
+  "karma_2D80AC06B0C73385": {
+   "file": "karma_2D80AC06B0C73385.tr2",
+   "qpck_index": 19540,
+   "name_field": "karma",
+   "hash": 3278809673461347205
+  },
+  "source_code_musennpc_6EA03A74742E33BE": {
+   "file": "source_code_musennpc_6EA03A74742E33BE.tr2",
+   "qpck_index": 47446,
+   "name_field": "source_code_musennpc",
+   "hash": 7971435612285580222
+  },
+  "karma_76DBA171AEA8C8F7": {
+   "file": "karma_76DBA171AEA8C8F7.tr2",
+   "qpck_index": 51040,
+   "name_field": "karma",
+   "hash": 8564616626008803575
+  },
+  "source_code_musennpc_9BB15665268D57B1": {
+   "file": "source_code_musennpc_9BB15665268D57B1.tr2",
+   "qpck_index": 66860,
+   "name_field": "source_code_musennpc",
+   "hash": 11218843139195099057
+  },
+  "karma_F38204D8659DFB00": {
+   "file": "karma_F38204D8659DFB00.tr2",
+   "qpck_index": 104578,
+   "name_field": "karma",
+   "hash": 17546592425653172992
   }
  }
 }
