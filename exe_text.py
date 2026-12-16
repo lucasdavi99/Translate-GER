@@ -198,6 +198,10 @@ def build_patched(src: bytes, translations: dict) -> tuple[bytes, int]:
     pe = Pe(src)
     if pe.section(SECTION_NAME):
         raise ValueError('O executável de origem já contém a seção de tradução')
+    if not translations:
+        # Uma seção vazia (tamanho 0) deixa o PE inválido: o Windows/Steam
+        # recusam abrir ("Plataforma inválida"). Sem textos, o exe fica intacto.
+        return bytes(src), 0
     lo, hi = find_table(pe)
 
     # Overlay data after the last section (signatures, appended payloads)

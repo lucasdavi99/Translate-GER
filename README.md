@@ -1,9 +1,15 @@
-# God Eater Resurrection — Tradução PT-BR
+# God Eater Resurrection / God Eater 2 Rage Burst — Tradução PT-BR
 
-Ferramentas para traduzir God Eater Resurrection (PC/Steam) para português:
-extração do texto do jogo para um banco SQLite, interface web para traduzir e
-revisar, gravação de volta nos arquivos do jogo e geração de um mod que outros
-jogadores instalam na própria cópia.
+Ferramentas para traduzir God Eater Resurrection (GER) e God Eater 2 Rage
+Burst (GE2RB), versões PC/Steam, para português: extração do texto do jogo
+para um banco SQLite, interface web para traduzir e revisar, gravação de
+volta nos arquivos do jogo e geração de um mod que outros jogadores instalam
+na própria cópia.
+
+> **Estado do projeto (dezembro de 2026):** encerrado. Os dois jogos têm mod
+> gerado por estas ferramentas; o do GE2RB é versão de teste, sem revisão linha
+> a linha. Nenhuma funcionalidade nova está planejada; este README e os
+> comentários dos módulos são o registro de como tudo funciona.
 
 ## Requisitos
 
@@ -21,7 +27,8 @@ texto em inglês.
 |---|---|---|
 | `bin.qpck` → `.pres` → BLZ4 → `.tr2` | diálogos, menus, legendas, tutoriais | aba **bin.qpck**; `pres-*` |
 | `bin.qpck` → `.pres` → BLZ4 → `.kst` | missões (nome/descrição), habilidades e efeitos, descrição de itens | aba **bin.qpck**; `kst-*` |
-| `data.qpck` (`.tr2` direto) | itens/armas (showpiece), enciclopédia NORN | aba **data.qpck**; `data-*` |
+| `bin.qpck` → `.pres` → `String_str` | legendas de voz em missão e tutorial (~11 mil falas no GER) | `pstr-*`; arquivos `pstr` do banco |
+| `data.qpck` (`.tr2` direto) | itens/armas (showpiece), enciclopédia NORN, no GE2RB também falas de rádio, melhorias de arma (`karma`) e legendas de voz (`src_voiceevent_text`) | aba **data.qpck**; `data-*` |
 | `GER.exe` | menus do PC, opções, ajudas de rodapé, falas curtas de combate | aba **GER.exe**; `exe-*` |
 | texturas do `bin.qpck` | menu inicial e menu de opções (texto desenhado) | `textures_ptbr/`; `tex-*` |
 
@@ -31,7 +38,25 @@ Cada jogo tem seu perfil (`game_profile.py`) e seu próprio banco
 (`translations.db` para o GER, `translations_ge2rb.db` para o GE2RB). Escolha com
 `python main.py --jogo ge2rb <comando>` ou com a variável `TRANSLATE_GAME=ge2rb`
 (vale também para `python app.py`). Os comandos são os mesmos abaixo, trocando
-`GER.exe` por `GE2RB.exe` e usando pastas de trabalho separadas.
+`GER.exe` por `GE2RB.exe` e usando pastas de trabalho separadas (`ge2rb/`).
+
+O que muda no GE2RB:
+
+- Os `.kst` `mission` e `names` são entradas avulsas do `bin.qpck`; o
+  `names.kst` tem campos numéricos que o parser confunde com ponteiros. Eles
+  ficam listados em `ge2rb/kst_en/ponteiros_falsos.json` e o `kst-apply` não
+  mexe neles (sem isso, o save novo ficava sem arma).
+- O texto das legendas de voz está na tabela `src_voiceevent_text` do
+  `data.qpck`; os `.pres` só guardam o id. Veja `falas_voz.py`.
+- As texturas do menu ficam dentro dos `.pres` (`pres_textures.py`,
+  `textures_ge2rb/gerar_texturas.py`, comando `pres-tex-export`), e o menu
+  principal é uma textura avulsa do `bin.qpck`.
+- `reuse` copia do banco do GER as traduções de textos em inglês idênticos
+  (`python main.py --jogo ge2rb reuse translations.db`).
+- A tradução foi feita em lotes com `traduzir_lote.py` (ver abaixo), seguindo
+  o glossário de `ge2rb/guia_estilo.md`. O banco não é versionado: o registro
+  das traduções está em `ge2rb/traducao/*.json` (`traduzir_lote.py restore`
+  recria o banco a partir deles).
 
 ## Fluxo de trabalho
 
@@ -41,8 +66,11 @@ python main.py pres-extract "C:\...\bin.qpck" "C:\...\Arquivos Extraidos"
 python main.py pres-import "C:\...\Arquivos Extraidos"
 python main.py data-extract "C:\...\data.qpck" data_en
 python main.py data-import data_en
-python main.py kst-extract "C:\...in.qpck" kst_en
+python main.py kst-extract "C:\...\bin.qpck" kst_en
+python main.py kst-limits "C:\...\bin.qpck" kst_en     # limites de tamanho por string (limites.json)
 python main.py kst-import kst_en
+python main.py pstr-extract "C:\...\bin.qpck" pstr_en  # legendas de voz
+python main.py pstr-import pstr_en
 python main.py exe-import "C:\...\GER.exe"
 
 # 2. Traduzir e marcar como revisado na interface web
@@ -50,7 +78,7 @@ python main.py exe-import "C:\...\GER.exe"
 
 # 3. Gravar no jogo (jogo FECHADO). Na interface: "🚀 Aplicar no jogo" (bin/data).
 python main.py pres-apply "C:\...\bin.qpck" "C:\...\Arquivos Extraidos"
-python main.py kst-apply "C:\...in.qpck" kst_en
+python main.py kst-apply "C:\...\bin.qpck" kst_en
 python main.py data-apply "C:\...\data.qpck" data_en
 python main.py exe-apply "C:\...\GER.exe"
 ```
@@ -61,7 +89,7 @@ guarda um arquivo de undo:
 
 ```bash
 python main.py pres-revert "C:\...\bin.qpck" "C:\...\Arquivos Extraidos\undo_bin.json"
-python main.py kst-revert "C:\...in.qpck" kst_en/undo_kst.json
+python main.py kst-revert "C:\...\bin.qpck" kst_en/undo_kst.json
 python main.py data-revert "C:\...\data.qpck" data_en/undo_data.json
 python main.py exe-revert "C:\...\GER.exe"
 python main.py qpck-compact "C:\...\bin.qpck"   # remove o espaço morto dos patches
@@ -127,14 +155,24 @@ traduções revisadas) mais um instalador que aplica tudo na cópia do próprio
 jogador, com desinstalação exata.
 
 ```bash
+# 0. (GE2RB) confira o banco contra os problemas já vistos em jogo
+python auditar_traducao.py
+
 # 1. Gera mod_dist/GER-PTBR/dados a partir do banco (lê GER.exe.orig, bin.qpck e data.qpck)
 python main.py export-mod "C:\...\GOD EATER RESURRECTION" mod_dist/GER-PTBR --versao 0.1
+#    GE2RB: python main.py --jogo ge2rb export-mod "C:\...\GOD EATER 2 Rage Burst" mod_dist/GE2RB-PTBR --versao 0.3
 
-# 2. Gera "Instalar Traducao PT-BR.exe" + _internal/ (PyInstaller) e copia o LEIA-ME
-build_instalador.bat
+# 2. Gera "Instalar Traducao PT-BR.exe" + DLLs (Nuitka, formato de pasta) e copia o LEIA-ME
+build_instalador.bat          # GER
+build_instalador.bat ge2rb    # GE2RB
 
-# 3. Compacte mod_dist/GER-PTBR (exe + _internal + dados + LEIA-ME.txt) e publique
+# 3. Compacte mod_dist/GER-PTBR (exe + DLLs + dados + LEIA-ME.txt) e publique
 ```
+
+O `build_instalador.bat` exige o Visual Studio (MSVC) e um `.venv` na raiz. Ele
+usa Nuitka porque o executável do PyInstaller gerava falso positivo em
+antivírus (Windows Defender e Nexus Mods). Ainda assim, o instalador não é
+assinado, e um antivírus pode reclamar.
 
 O que o instalador (`instalador_ptbr.py`) faz:
 - Acha o jogo pela Steam (ou pede o caminho).
@@ -163,6 +201,28 @@ python main.py validate tabela.tr2
 python main.py verify tabela.tr2|pasta              # round trip byte a byte
 ```
 
+## Armadilhas já encontradas
+
+Cada uma já causou um defeito real em jogo; as correções estão no código.
+
+- **Nomes longos em `.kst` derrubam o jogo.** O jogo copia cada string para um
+  buffer fixo e dá `assert` se passar dele; abrir um save com nome de item
+  acima de 32 bytes fechava o jogo. `kst-limits` calcula o teto de cada slot
+  comparando com os outros idiomas, e `kst_archive` recusa o que passa disso.
+- **O jogo lê os `.kst` das entradas avulsas** do `bin.qpck`, não das cópias
+  dentro dos `.pres`. Gravar só nos `.pres` não muda nada na tela.
+- **Valores numéricos que parecem ponteiros.** No `names.kst` do GE2RB, 33
+  campos coincidiam com o início de uma string e eram reescritos, o que
+  corrompia os itens iniciais. Ver `ponteiros_falsos.json`.
+- **Seção vazia no exe.** `exe-apply` sem nenhuma tradução criava uma seção de
+  tamanho 0 e o Windows recusava abrir o `.exe`; agora o exe fica intacto.
+- **Legendas de cena somem cedo.** O tempo vem do `Event.scr`; o texto em PT-BR
+  é maior que o inglês, então `traduzir_lote.py duracoes` estende cada legenda
+  (até a próxima, com teto de 2,5 s além do tempo do estúdio).
+- **`.tr2` desalinhado** é ignorado em silêncio (ver o formato abaixo).
+- **Rodar `*-extract` com o mod instalado** lê o texto já em português. Extraia
+  de uma cópia limpa do jogo (ou desinstale antes).
+
 ## Formato `.tr2`
 
 Uma tabela com uma ou mais colunas (formato confirmado contra o
@@ -187,8 +247,13 @@ por célula, são preservadas sem alteração.
 | `pres_parser.py`, `pres_writer.py`, `pres_archive.py` | contêiner `.pres` do `bin.qpck` |
 | `event_scr.py` | duração das legendas das cutscenes (`Event.scr`) |
 | `data_archive.py` | tabelas do `data.qpck` |
-| `exe_text.py` | texto do `GER.exe` |
-| `texture_tool.py`, `textures_ptbr/` | texturas com texto |
+| `kst_parser.py`, `kst_archive.py`, `kst_limits.py` | tabelas `.kst` (missões, itens, habilidades) e limites de tamanho por string |
+| `pstr_archive.py` | legendas de voz em missão (`String_str`) |
+| `exe_text.py` | texto do `GER.exe`/`GE2RB.exe` |
+| `texture_tool.py`, `pres_textures.py`, `textures_ptbr/`, `textures_ge2rb/` | texturas com texto |
+| `game_profile.py` | o que muda de um jogo para o outro (GER, GE2RB) |
 | `mt_deepl.py` | tradução automática (DeepL) |
-| `mod_export.py`, `instalador_ptbr.py`, `build_instalador.bat`, `LEIA-ME_MOD.txt` | mod distribuível |
+| `traduzir_lote.py`, `falas_voz.py`, `reuse.py`, `auditar_traducao.py`, `ge2rb/guia_estilo.md` | tradução em lotes do GE2RB, reuso de traduções do GER e conferência antes de gerar o mod |
+| `mod_export.py`, `instalador_ptbr.py`, `build_instalador.bat`, `LEIA-ME_MOD.txt`, `LEIA-ME_MOD_GE2RB.txt` | mod distribuível |
+| `assets/` | ícone do instalador (`gerar_icone.py` recria a partir de `logo_original.png`) |
 | `INVESTIGACAO_TEXTO_RUNTIME.md` | histórico da engenharia reversa |

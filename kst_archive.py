@@ -145,12 +145,36 @@ def build_translated(src_path: str, translated_by_index: dict) -> bytes:
     with open(src_path, 'rb') as f:
         data = f.read()
     parsed = parse_kst(data)
+    # Valores numéricos que por acaso coincidem com o início de uma string
+    # parecem ponteiros para o parser; reescrevê-los corrompe dados da tabela
+    # (no GE2RB, 33 campos do names.kst deixavam o personagem novo sem arma).
+    fake = _fake_refs(os.path.dirname(src_path), os.path.basename(src_path))
+    if fake:
+        for s in parsed['strings']:
+            s['refs'] = [r for r in s['refs'] if r not in fake]
     texts = [translated_by_index.get(i) or s['text'] for i, s in enumerate(parsed['strings'])]
     out = build_kst(data, parsed, texts)
     reparsed = parse_kst(out)
     if [s['text'] for s in reparsed['strings']] != texts:
         raise ValueError('kst reconstruído não confere com o texto pedido')
+    for r in fake:
+        if out[r:r + 4] != data[r:r + 4]:
+            raise ValueError(f'campo numérico em 0x{r:x} foi alterado')
     return out
+
+
+FAKE_REFS_NAME = 'ponteiros_falsos.json'
+
+
+def _fake_refs(src_dir: str, filename: str) -> set:
+    """Offsets que o parser toma por ponteiro mas são dados: o valor é o mesmo
+    em todos os idiomas e não aponta para string nos outros. Lista gerada
+    comparando com as tabelas dos outros 5 idiomas (ver ponteiros_falsos.json)."""
+    path = os.path.join(src_dir, FAKE_REFS_NAME)
+    if not os.path.exists(path):
+        return set()
+    with open(path, encoding='utf-8') as f:
+        return set(json.load(f).get(filename, []))
 
 
 LIMITS_NAME = 'limites.json'

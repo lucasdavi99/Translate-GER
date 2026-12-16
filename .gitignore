@@ -8,3 +8,6 @@ build/
 translations.db-*
 translations_ge2rb.db*
 ge2rb/pres/
+
+tmp_ps/
+backup_save_*/

@@ -181,7 +181,7 @@ def cmd_ingest(args):
     db = _db()
     T = _load_py(args.lote)
     ok = bad = 0
-    pairs, by_kind = [], {}
+    by_kind = {}
     with db.get_conn() as conn:
         limits = None
         for sid, pt in T.items():

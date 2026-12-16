@@ -15,7 +15,7 @@ COMO INSTALAR
 -------------
 1. Feche o jogo.
 2. Extraia esta pasta em qualquer lugar (o .exe precisa ficar junto das
-   pastas "dados" e "_internal").
+   pastas "dados" e as DLLs).
 3. Abra "Instalar Traducao PT-BR.exe" e escolha a opção 1 ("Instalar").
    - O instalador encontra o jogo pela Steam. Se não encontrar, cole o
      caminho da pasta "GOD EATER 2 Rage Burst" quando ele pedir.
@@ -56,5 +56,6 @@ diferente, aguarde uma versão nova da tradução.
 PROBLEMAS
 ---------
 - "O jogo está aberto": feche o jogo (e o launcher) e tente de novo.
-- O antivírus reclamou do .exe: ele foi gerado com PyInstaller, o que às
-  vezes causa falso positivo.
+- O antivírus reclamou do .exe: o instalador não é assinado digitalmente e
+  alguns antivírus desconfiam de programas novos (falso positivo). O código
+  do instalador está no repositório do projeto, para quem quiser conferir.

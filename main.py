@@ -531,7 +531,7 @@ def cmd_qpck_compact(args):
 def build_parser():
     parser = argparse.ArgumentParser(
         prog='main.py',
-        description='Ferramenta de tradução de arquivos .tr2 – God Eater Resurrection',
+        description='Ferramentas de tradução PT-BR – God Eater Resurrection e God Eater 2 Rage Burst',
     )
     parser.add_argument('--jogo', choices=['ger', 'ge2rb'],
                         help='Jogo em tradução (padrão: TRANSLATE_GAME ou ger); cada jogo usa seu próprio banco')

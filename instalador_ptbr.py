@@ -4,7 +4,7 @@ made by `main.py export-mod` to the player's own copy of the game (Steam;
 God Eater Resurrection or God Eater 2 Rage Burst — mod.json says which, see
 game_profile.py). It ships no game files.
 
-Built into a single .exe with PyInstaller (see build_instalador.bat); the
+Built into a standalone folder with Nuitka (see build_instalador.bat); the
 `dados` folder sits next to the .exe. Also runs as a plain script:
     python instalador_ptbr.py [pasta_do_jogo] [--instalar | --desinstalar]
 
@@ -42,6 +42,70 @@ import texture_tool
 
 UNDO_NAME = 'ptbr_desinstalar.json'
 
+# ---------------------------------------------------------------- console UI
+_COLOR = False
+WIDTH = 64
+
+
+def _init_console():
+    """Colors (ANSI) and UTF-8 output, only when running in a real console."""
+    global _COLOR
+    try:
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+    if not sys.stdout.isatty():
+        return
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-11)
+        mode = ctypes.c_uint32()
+        if k.GetConsoleMode(h, ctypes.byref(mode)):
+            _COLOR = bool(k.SetConsoleMode(h, mode.value | 0x0004))
+        k.SetConsoleTitleW('Tradução PT-BR - God Eater')
+    except Exception:
+        _COLOR = False
+
+
+def _c(code, text):
+    return f'\033[{code}m{text}\033[0m' if _COLOR else text
+
+
+def banner(title, subtitle):
+    line = '═' * WIDTH
+    print(_c('36', '╔' + line + '╗'))
+    for text, code in ((title, '1;97'), (subtitle, '37')):
+        pad = WIDTH - len(text)
+        print(_c('36', '║') + ' ' * (pad // 2) + _c(code, text) + ' ' * (pad - pad // 2) + _c('36', '║'))
+    print(_c('36', '╚' + line + '╝'))
+    print()
+
+
+def section(text):
+    print('\n' + _c('1;36', f'── {text} ' + '─' * max(0, WIDTH - len(text) - 4)))
+
+
+def step(n, total, text):
+    print('\n' + _c('1;36', f'[{n}/{total}]') + ' ' + _c('1', text))
+
+
+def note(text):
+    print(_c('90', '   ' + text))
+
+
+def ok(text):
+    print(_c('32', '   ✔ ') + text)
+
+
+def warn(text):
+    print(_c('33', '   ! ') + text)
+
+
+def fail(text):
+    print(_c('31', '   ✘ ') + text)
+
+
 
 def exe_name():
     return game_profile.exe_name()
@@ -51,8 +115,13 @@ def game_folder():
     return game_profile.get()['folder']
 
 
+def is_packaged():
+    """PyInstaller sets sys.frozen; Nuitka does not (it defines __compiled__)."""
+    return getattr(sys, 'frozen', False) or '__compiled__' in globals()
+
+
 def base_dir():
-    if getattr(sys, 'frozen', False):
+    if is_packaged():
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.abspath(__file__))
 
@@ -235,19 +304,19 @@ def _apply_over_patch(game, mod):
 def install(game, mod):
     import hashlib
     check_game_closed(game)
-    print('Conferindo a versão do jogo...')
+    section('Verificação'); note('Conferindo a versão do jogo...')
     orig, problems = check(game, mod)
     if problems:
-        print('\nA tradução NÃO foi instalada:')
+        print(); fail('A tradução NÃO foi instalada:')
         for p in problems:
-            print(f'  - {p}')
+            print(_c('31', f'     • {p}'))
         return False
 
     undo = game.load_undo()
     undo['incompleta'] = True       # removed only when every step has finished
     game.save_undo(undo)
 
-    print(f'[1/6] {exe_name()} (menus, opções, dicas)...')
+    step(1, 6, f'{exe_name()} (menus, opções, dicas)')
     exe_text.ensure_backup(game.exe)
     translations = mod.json('exe.json')['translations']
     with open(orig, 'rb') as f:
@@ -255,73 +324,73 @@ def install(game, mod):
     if exe_text.verify_patched(patched, translations):
         raise SystemExit(f'Falha ao verificar o {exe_name()} gerado; nada foi alterado nele.')
     exe_text.write_exe(game.exe, patched)
-    print(f'      {n} linhas')
+    ok(f'{n} linhas')
 
-    print('[2/6] bin.qpck (diálogos, menus, legendas) - pode levar alguns minutos...')
+    step(2, 6, 'bin.qpck (diálogos, menus, legendas) - pode levar alguns minutos...')
     durations = mod.json('bin', 'durations.json')   # {key: {"row": ms}}, como na interface
     r = pres_archive.apply_locale_tr2(game.bin, mod.path('bin'), durations=durations,
                                       progress_cb=_progress)
     _merge(undo['bin'], r['undo'])
     game.save_undo(undo)
-    print(f"\n      {r['files']} tabelas em {r['containers']} containers")
+    ok(f"{r['files']} tabelas em {r['containers']} containers")
     for e in r['errors'][:10]:
-        print(f'      aviso: {e}')
+        warn(f'{e}')
 
     if os.path.exists(game.patch):
-        print('      bin_patch.qpck (cópias atualizadas que o jogo lê no lugar das do bin.qpck)...')
+        note('bin_patch.qpck (cópias atualizadas que o jogo lê no lugar das do bin.qpck)...')
         r = _apply_over_patch(game, mod)
         undo.setdefault('patch', {})
         _merge(undo['patch'], r['undo'])
         game.save_undo(undo)
-        print(f"\n      {r['files']} tabelas em {r['containers']} containers")
+        ok(f"{r['files']} tabelas em {r['containers']} containers")
         for e in r['errors'][:10]:
-            print(f'      aviso: {e}')
+            warn(f'{e}')
 
     if mod.has('kst'):
-        print('[3/6] bin.qpck (missões, habilidades, descrições de itens)...')
+        step(3, 6, 'bin.qpck (missões, habilidades, descrições de itens)...')
         r = kst_archive.apply(game.bin, mod.path('kst'))
         _merge(undo['bin'], r['undo'])
         game.save_undo(undo)
-        print(f"      {r['files']} tabelas em {r['containers']} containers")
+        ok(f"{r['files']} tabelas em {r['containers']} containers")
         for e in r['errors'][:10]:
-            print(f'      aviso: {e}')
+            warn(f'{e}')
     else:
-        print('[3/6] (este mod não traz missões/habilidades)')
+        step(3, 6, '(este mod não traz missões/habilidades)')
 
     if mod.has('pstr', pstr_archive.MANIFEST_NAME, key='strings'):
-        print('[4/6] bin.qpck (falas de missão e combate)...')
+        step(4, 6, 'bin.qpck (falas de missão e combate)...')
         data = mod.json('pstr', pstr_archive.MANIFEST_NAME)['strings']
         r = pstr_archive.apply(game.bin, data, {x['id']: x['translated'] for x in data}, progress_cb=_progress)
         _merge(undo['bin'], r['undo'])
         game.save_undo(undo)
-        print(f"\n      {r['lines']} falas em {r['containers']} containers")
+        ok(f"{r['lines']} falas em {r['containers']} containers")
         for e in r['errors'][:10]:
-            print(f'      aviso: {e}')
+            warn(f'{e}')
     else:
-        print('[4/6] (este mod não traz as falas de missão)')
+        step(4, 6, '(este mod não traz as falas de missão)')
 
-    print('[5/6] data.qpck (itens, enciclopédia)...')
+    step(5, 6, 'data.qpck (itens, enciclopédia)...')
     r = data_archive.apply(game.data, mod.path('data'))
     _merge(undo['data'], r['undo'])
     game.save_undo(undo)
-    print(f"      {r['files']} tabelas")
+    ok(f"{r['files']} tabelas")
 
-    print('[6/6] Texturas (menu principal, menu de opções)...')
+    step(6, 6, 'Texturas (menu principal, menu de opções)...')
     patches = {}
     for idx, info in mod.json('texturas', 'manifest.json').items():
         current = texture_tool.read_entry(game.bin, int(idx))
         _, dds = texture_tool.split_texture(blz4.unpack(current))
         if hashlib.sha256(dds[:texture_tool.DDS_HEADER_SIZE]).hexdigest() != info['dds_header_sha256']:
-            print(f'      aviso: textura {idx} diferente do esperado, pulada')
+            warn(f'textura {idx} diferente do esperado, pulada')
             continue
         with open(mod.path('texturas', info['file']), 'rb') as f:
             patches[int(idx)] = f.read()
     if patches:
         _merge(undo['bin'], qpck_archive.patch_entries(game.bin, patches))
         game.save_undo(undo)
-    print(f'      {len(patches)} texturas')
+    ok(f'{len(patches)} texturas')
     if mod.has('texturas_pres', key=None):
-        print('      texturas dentro dos .pres (tela de título, opções)...')
+        note('texturas dentro dos .pres (tela de título, opções)...')
         tex = mod.json('texturas_pres', 'manifest.json')
         r = pres_textures.apply(game.bin, mod.path('texturas_pres'), tex)
         _merge(undo['bin'], r['undo'])
@@ -335,9 +404,9 @@ def install(game, mod):
             game.save_undo(undo)
             r['errors'] += rp['errors']
             n += rp['files']
-        print(f'      {n} texturas')
+        ok(f'{n} texturas')
         for e in r['errors'][:10]:
-            print(f'      aviso: {e}')
+            warn(f'{e}')
     undo.pop('incompleta', None)
     undo['versao'] = mod.info['versao']
     undo['instalado_em'] = date.today().isoformat()
@@ -366,30 +435,30 @@ def install_or_update(game, mod, assume_yes=False):
     if state['installed']:
         old = state['version'] or 'sem número de versão'
         if state['incomplete']:
-            print(f'Foi encontrada uma instalação INCOMPLETA (versão {old}), '
+            warn(f'Foi encontrada uma instalação INCOMPLETA (versão {old}), '
                   'provavelmente interrompida. Ela será refeita do zero.')
         elif state['version'] == new:
-            print(f'A tradução v{new} já está instalada.')
+            note(f'A tradução v{new} já está instalada.')
             if not assume_yes and not _ask('Reinstalar mesmo assim?'):
                 return False
         else:
-            print(f'Está instalada a versão {old}; este pacote traz a v{new}.')
-        print('A versão atual será desfeita automaticamente e a nova instalada em seguida.\n')
+            note(f'Está instalada a versão {old}; este pacote traz a v{new}.')
+        note('A versão atual será desfeita automaticamente e a nova instalada em seguida.')
 
-    print('Conferindo a versão do jogo...')
+    section('Verificação'); note('Conferindo a versão do jogo...')
     _, problems = check(game, mod)
     if problems:
-        print('\nNada foi alterado. A tradução NÃO pôde ser instalada:')
+        print(); fail('Nada foi alterado. A tradução NÃO pôde ser instalada:')
         for p in problems:
-            print(f'  - {p}')
+            print(_c('31', f'     • {p}'))
         return False
 
     if state['installed']:
-        print('Desfazendo a versão instalada...')
+        section('Desfazendo a versão instalada')
         uninstall(game)
         print()
         if not assume_yes:
-            print('Cada instalação deixa cerca de 2 GB de dados antigos no jogo.')
+            note('Cada instalação deixa cerca de 2 GB de dados antigos no jogo.')
             if _ask('Liberar esse espaço agora? Demora alguns minutos e usa disco '
                     'temporariamente.'):
                 compact(game)
@@ -401,19 +470,19 @@ def uninstall(game):
     check_game_closed(game)
     orig = exe_text.backup_path(game.exe)
     if not os.path.exists(game.undo_path) and not os.path.exists(orig):
-        print('A tradução não está instalada nesta pasta.')
+        warn('A tradução não está instalada nesta pasta.')
         return False
     undo = game.load_undo()
     if undo['bin']:
-        print(f"bin.qpck: {qpck_archive.restore_entries(game.bin, undo['bin'])} entradas restauradas")
+        ok(f"bin.qpck: {qpck_archive.restore_entries(game.bin, undo['bin'])} entradas restauradas")
     if undo['data']:
-        print(f"data.qpck: {qpck_archive.restore_entries(game.data, undo['data'])} entradas restauradas")
+        ok(f"data.qpck: {qpck_archive.restore_entries(game.data, undo['data'])} entradas restauradas")
     if undo.get('patch'):
-        print(f"bin_patch.qpck: {qpck_archive.restore_entries(game.patch, undo['patch'])} entradas restauradas")
+        ok(f"bin_patch.qpck: {qpck_archive.restore_entries(game.patch, undo['patch'])} entradas restauradas")
     if os.path.exists(orig):
         with open(orig, 'rb') as f:
             exe_text.write_exe(game.exe, f.read())
-        print(f'{exe_name()} original restaurado')
+        ok(f'{exe_name()} original restaurado')
     if os.path.exists(game.undo_path):
         os.remove(game.undo_path)
     return True
@@ -424,26 +493,30 @@ def compact(game):
     bin.qpck). Only allowed while the translation is NOT installed: compacting
     moves data and would invalidate the uninstall file."""
     if os.path.exists(game.undo_path):
-        print('Desinstale a tradução antes de compactar (a compactação invalida a desinstalação).')
+        fail('Desinstale a tradução antes de compactar (a compactação invalida a desinstalação).')
         return False
     check_game_closed(game)
     for path in [p for p in (game.bin, game.data, game.patch) if os.path.exists(p)]:
         free = shutil.disk_usage(game.dir).free
         if free < os.path.getsize(path) * 1.05:
-            print(f'Espaço em disco insuficiente para compactar {os.path.basename(path)}.')
+            fail(f'Espaço em disco insuficiente para compactar {os.path.basename(path)}.')
             return False
-        print(f'Compactando {os.path.basename(path)}...')
+        step_msg = f'Compactando {os.path.basename(path)}'; section(step_msg)
         r = qpck_archive.compact_qpck(path, progress_cb=_progress)
-        print(f"\n      {r['reclaimed'] / 1e9:.2f} GB liberados")
+        ok(f"{r['reclaimed'] / 1e9:.2f} GB liberados")
     return True
 
 
 def _progress(done, total):
     if total and (done == total or done % max(1, total // 50) == 0):
-        print(f'\r      {done * 100 // total}%', end='', flush=True)
+        pct = done * 100 // total
+        n = pct * 30 // 100
+        bar = _c('36', '█' * n) + _c('90', '░' * (30 - n))
+        print(f'\r   {bar} {pct:3d}%', end='\n' if done == total else '', flush=True)
 
 
 def main():
+    _init_console()
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     flags = {a for a in sys.argv[1:] if a.startswith('--')}
     dados = os.path.join(base_dir(), 'dados')
@@ -451,50 +524,50 @@ def main():
         raise SystemExit(f'Pasta "dados" não encontrada ao lado do instalador ({dados}).')
     mod = Mod(dados)
     game_profile.set_game(mod.info.get('jogo_chave', 'ger'))   # mods antigos não têm a chave: GER
-    print(f"{mod.info['nome']}  v{mod.info['versao']}\n")
+    banner(mod.info['nome'], f"Instalador  ·  versão {mod.info['versao']}")
 
     folder = args[0] if args else find_game_dir()
     if not folder:
         folder = input('Pasta do jogo não encontrada. Cole o caminho da pasta '
                        f'"{game_folder()}": ').strip().strip('"')
     game = Game(folder)
-    print(f'Jogo: {game.dir}\n')
+    note(f'Jogo: {game.dir}')
 
     state = game.state()
     if state['installed']:
         ver = f"v{state['version']}" if state['version'] else 'versão anterior (sem número de versão)'
         extra = ' (INCOMPLETA, refaça a instalação)' if state['incomplete'] else ''
-        print(f'Tradução instalada neste jogo: {ver}{extra}')
+        ok(f'Tradução instalada neste jogo: {ver}{extra}')
         if state['version'] == mod.info['versao'] and not state['incomplete']:
-            print(f"Este pacote é a mesma versão (v{mod.info['versao']}).")
+            note(f"Este pacote é a mesma versão (v{mod.info['versao']}).")
         else:
-            print(f"Este pacote traz a v{mod.info['versao']}.")
+            note(f"Este pacote traz a v{mod.info['versao']}.")
     else:
-        print('Tradução instalada neste jogo: nenhuma.')
+        note('Tradução instalada neste jogo: nenhuma.')
 
     if '--instalar' in flags:
         choice = '1'
     elif '--desinstalar' in flags:
         choice = '2'
     else:
-        print('\nO que deseja fazer?')
+        section('O que deseja fazer?')
         if state['installed']:
-            print('  1) Atualizar para esta versão   (desfaz a versão atual e instala a nova;')
-            print('                                   você NÃO precisa desinstalar antes)')
+            print(_c('1;36', '  1) ') + 'Atualizar para esta versão   (desfaz a versão atual e instala a nova;')
+            print('                                 você NÃO precisa desinstalar antes)')
         else:
-            print('  1) Instalar a tradução')
-        print('  2) Desinstalar                  (volta o jogo ao inglês original)')
-        print('  3) Liberar espaço em disco      (só funciona com a tradução desinstalada)')
-        print('\nFeche o jogo e a Steam em segundo plano antes de continuar.')
-        choice = input('\nEscolha (1, 2 ou 3): ').strip()
+            print(_c('1;36', '  1) ') + 'Instalar a tradução')
+        print(_c('1;36', '  2) ') + 'Desinstalar                  (volta o jogo ao inglês original)')
+        print(_c('1;36', '  3) ') + 'Liberar espaço em disco      (só funciona com a tradução desinstalada)')
+        print(); warn('Feche o jogo e a Steam em segundo plano antes de continuar.')
+        choice = input('\n' + _c('1;36', 'Escolha (1, 2 ou 3): ')).strip()
 
-    ok = {'1': lambda: install_or_update(game, mod, assume_yes='--instalar' in flags),
+    done = {'1': lambda: install_or_update(game, mod, assume_yes='--instalar' in flags),
           '2': lambda: uninstall(game),
-          '3': lambda: compact(game)}.get(choice, lambda: print('Opção inválida.'))()
-    if ok and choice == '1':
-        print('\nPronto! Abra o jogo com o idioma em INGLÊS para ver a tradução.')
-    elif ok:
-        print('\nPronto!')
+          '3': lambda: compact(game)}.get(choice, lambda: fail('Opção inválida.'))()
+    if done and choice == '1':
+        print(); ok(_c('1;32', 'Concluído!') + ' Abra o jogo com o idioma em INGLÊS para ver a tradução.')
+    elif done:
+        print(); ok(_c('1;32', 'Concluído!'))
 
 
 if __name__ == '__main__':
@@ -504,8 +577,8 @@ if __name__ == '__main__':
         if e.code not in (None, 0):
             print(e.code)
     except Exception as e:
-        print(f'\nERRO: {e}')
-    if getattr(sys, 'frozen', False):
+        print(); fail(f'ERRO: {e}')
+    if is_packaged():
         try:
             input('\nPressione Enter para sair.')
         except EOFError:
